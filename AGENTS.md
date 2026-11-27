@@ -51,8 +51,9 @@ from a generic developer-tool palette.
   visually opaque at the punched hole: do not allow the white/paper tag to show
   through it.
 - The macOS icon is authored in Apple Icon Composer. Preserve the current
-  editable `macos/AppIcon *.icon` source and use its compiled artwork for macOS
-  builds; do not silently fall back to a different generic icon.
+  editable `macos/AppIconSource/` files (`icon.json` and `Assets/`) and use
+  their compiled artwork for macOS builds; do not silently fall back to a
+  different generic icon.
 - The product was renamed from Metadata Transfer to Joonga Metadata and then
   to Joonga Tag. The GitHub repository address is `jaisinghdhaliwal/joonga-tag`.
 
@@ -146,11 +147,14 @@ inspired by Apple Photos.
 - Build with `bash macos/build.command`. It produces an ad-hoc-signed
   universal `arm64` + `x86_64` app at
   `macos/build/Joonga Tag.app`.
-- The current editable Icon Composer source is the newest `macos/AppIcon *.icon`
-  directory in the worktree (`macos/build.command` selects the newest
-  `AppIcon*.icon` containing `icon.json`). `AppIcon.icns` is only a static
-  compatibility fallback; do not delete, rename or revert an Icon Composer
-  source without checking the current worktree and its associated artwork.
+- The current editable Icon Composer source lives in the plain folder
+  `macos/AppIconSource/` (`icon.json` and `Assets/`, avoiding macOS
+  FileProvider/cloud-sync `.icon` package-bounce renames). `macos/build.command`
+  stages it as a temporary `AppIcon.icon` directory during builds and falls
+  back to the newest `AppIcon*.icon` containing `icon.json` if `AppIconSource/`
+  is absent. `AppIcon.icns` is only a static compatibility fallback; do not
+  delete, rename or revert the Icon Composer source without checking the
+  current worktree and its associated artwork.
 - ExifTool 13.64 (`Image-ExifTool-13.64.tar.gz`, SHA-256 verified) is bundled
   into `Contents/Resources/exiftool/` during `macos/build.command` (overridable
   via `EXIFTOOL_DIR`). The app defaults to the bundled ExifTool (falling back
@@ -222,7 +226,23 @@ inspired by Apple Photos.
 | Windows x64 | `.\\windows\\Build.ps1 -Runtime win-x64` | Build verifies ExifTool, publishes self-contained app and runs core tests. |
 | Windows ARM64 | `.\\windows\\Build.ps1 -Runtime win-arm64` | Same core checks; confirm native visual/runtime behaviour on ARM hardware. |
 
-### Current state (2026-11-26)
+### Current state (2026-11-27)
+
+- Moved the macOS Icon Composer source from `macos/AppIcon 13.icon` to the
+  plain folder `macos/AppIconSource/` and updated `macos/build.command` to
+  stage a temporary `AppIcon.icon` directory during builds, preventing macOS
+  FileProvider/Nextcloud `.icon` package-bounce renames; verified `actool`
+  compilation produces non-empty `Assets.car` with `CFBundleIconName` =
+  `AppIcon`.
+
+- Adjusted the macOS Favourites toolbar item (`FavouriteToolbar.swift`) to use
+  balanced horizontal pill padding, 28pt-tall hit targets, and native-weight
+  star/chevron sizing; verified via offscreen dark/light toolbar renders and
+  `arm64`/`x86_64` Swift compilation (interactive GUI/popover QA remains open).
+
+- About allows cancellation during update checks and downloads on both
+  platforms. Windows shows download percentage and verifies before installer
+  handoff. Preset search ignores surrounding whitespace on both platforms.
 
 - The macOS preset sidebar uses the shared native row renderer so selection
   follows Joonga coral under Multicolour and explicit macOS accents otherwise.

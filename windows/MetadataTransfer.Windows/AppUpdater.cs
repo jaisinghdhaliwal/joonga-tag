@@ -34,62 +34,88 @@ internal static class AppUpdater
         var status = UI.Text("", 13);
         status.Margin = new Thickness(0, 12, 0, 12);
         panel.Children.Add(status);
+        var progressBar = new ProgressBar { Height=4, Minimum=0, Maximum=100, Visibility=Visibility.Collapsed };
+        panel.Children.Add(progressBar);
         Release? release = null;
-        bool running = false;
+        CancellationTokenSource? operation = null;
         var check = UI.Button("Check for updates", () => {});
         var update = UI.Button("Update and restart", () => {});
         update.SetResourceReference(FrameworkElement.StyleProperty, "JoongaAccentButtonStyle");
         update.Visibility = Visibility.Collapsed;
         var close = UI.Button("Done", window.Close);
         close.IsCancel = true;
-        window.Closing += (_, e) => { if (running) e.Cancel = true; };
-        panel.Children.Add(UI.Horizontal(check, update, close));
+        var cancel = UI.Button("Cancel", () => operation?.Cancel());
+        cancel.Visibility = Visibility.Collapsed;
+        window.Closing += (_, e) =>
+        {
+            if (operation is null) return;
+            operation.Cancel();
+            e.Cancel = true;
+        };
+        panel.Children.Add(UI.Horizontal(check, update, close, cancel));
         window.Content = panel;
 
-        void SetRunning(bool value)
+        void SetOperation(CancellationTokenSource? value)
         {
-            running = value;
-            check.IsEnabled = update.IsEnabled = close.IsEnabled = !value;
+            operation = value;
+            bool running = value is not null;
+            check.IsEnabled = update.IsEnabled = !running;
+            close.Visibility = running ? Visibility.Collapsed : Visibility.Visible;
+            cancel.Visibility = progressBar.Visibility = running ? Visibility.Visible : Visibility.Collapsed;
         }
         check.Click += async (_, _) =>
         {
-            SetRunning(true);
+            using var request = new CancellationTokenSource();
+            SetOperation(request);
+            progressBar.IsIndeterminate = true;
             release = null;
             update.Visibility = Visibility.Collapsed;
             status.Text = "Checking GitHub…";
             try
             {
-                release = await CheckAsync(version);
+                release = await CheckAsync(version, request.Token);
+                request.Token.ThrowIfCancellationRequested();
                 status.Text = release is null ? "You’re up to date." : $"Version {release.Tag.TrimStart('v')} is available.";
                 update.Visibility = release is null ? Visibility.Collapsed : Visibility.Visible;
             }
+            catch (OperationCanceledException) when (request.IsCancellationRequested) { status.Text = "Update check cancelled."; }
             catch (Exception ex) { status.Text = "Update check failed. " + ex.Message; }
-            finally { SetRunning(false); }
+            finally { SetOperation(null); }
         };
         update.Click += async (_, _) =>
         {
             if (release is null) return;
             if (!canInstall()) { status.Text = "Save or revert pending edits and wait for current work to finish first."; return; }
-            SetRunning(true);
+            using var request = new CancellationTokenSource();
+            SetOperation(request);
+            progressBar.Value = 0;
+            progressBar.IsIndeterminate = false;
             status.Text = "Downloading and verifying the installer…";
+            var progress = new Progress<int>(percent =>
+            {
+                if (operation != request) return;
+                progressBar.Value = percent;
+                status.Text = percent == 100 ? "Verifying the installer…" : $"Downloading the installer… {percent}%";
+            });
             try
             {
-                await InstallAsync(release);
-                SetRunning(false);
+                await InstallAsync(release, progress, request.Token);
+                SetOperation(null);
                 window.Close();
                 owner.Close();
             }
+            catch (OperationCanceledException) when (request.IsCancellationRequested) { status.Text = "Update cancelled."; }
             catch (Exception ex) { status.Text = "Update could not start. " + ex.Message; }
-            finally { SetRunning(false); }
+            finally { SetOperation(null); }
         };
         window.ShowDialog();
     }
 
-    private static async Task<Release?> CheckAsync(string installed)
+    private static async Task<Release?> CheckAsync(string installed, CancellationToken cancellation)
     {
-        using var response = await Client.GetAsync($"https://api.github.com/repos/{Repository}/releases/latest");
+        using var response = await Client.GetAsync($"https://api.github.com/repos/{Repository}/releases/latest", cancellation);
         response.EnsureSuccessStatusCode();
-        using var json = JsonDocument.Parse(await response.Content.ReadAsStreamAsync());
+        using var json = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync(cancellation), cancellationToken: cancellation);
         var root = json.RootElement;
         string tag = root.GetProperty("tag_name").GetString() ?? "";
         if (!tag.StartsWith('v') || !Version.TryParse(tag[1..], out var version) || !Version.TryParse(installed, out var current))
@@ -115,7 +141,7 @@ internal static class AppUpdater
         throw new InvalidDataException("This release has no installer for your Windows architecture.");
     }
 
-    private static async Task InstallAsync(Release release)
+    private static async Task InstallAsync(Release release, IProgress<int> progress, CancellationToken cancellationToken)
     {
         string directory = Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory);
         if (!File.Exists(Path.Combine(directory, "Joonga Tag.dll")))
@@ -132,7 +158,8 @@ internal static class AppUpdater
         string installer = Path.Combine(staging.FullName, "Joonga Tag Setup.exe");
         try
         {
-            using var cancellation = new CancellationTokenSource(TimeSpan.FromMinutes(5));
+            using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            cancellation.CancelAfter(TimeSpan.FromMinutes(5));
             using var download = await Client.GetAsync(release.Asset, HttpCompletionOption.ResponseHeadersRead, cancellation.Token);
             download.EnsureSuccessStatusCode();
             await using (var stream = await download.Content.ReadAsStreamAsync(cancellation.Token))
@@ -140,12 +167,15 @@ internal static class AppUpdater
             {
                 var buffer = new byte[65536];
                 long remaining = release.Size;
+                int lastPercent = 0;
                 int read;
                 while ((read = await stream.ReadAsync(buffer, cancellation.Token)) != 0)
                 {
                     remaining -= read;
                     if (remaining < 0) throw new InvalidDataException("Installer exceeds its published size.");
                     await output.WriteAsync(buffer.AsMemory(0, read), cancellation.Token);
+                    int percent = (int)((release.Size - remaining) * 100 / release.Size);
+                    if (percent != lastPercent) { lastPercent = percent; progress.Report(percent); }
                 }
                 if (remaining != 0) throw new InvalidDataException("Installer download is incomplete.");
             }
@@ -160,6 +190,7 @@ internal static class AppUpdater
                 allUsers ? "all" : "user", "--start-menu", "false", "--desktop", "false" })
                 start.ArgumentList.Add(argument);
             if (!registered) start.ArgumentList.Add("--portable");
+            cancellation.Token.ThrowIfCancellationRequested();
             using var setup = Process.Start(start) ?? throw new IOException("Setup could not be launched.");
         }
         catch

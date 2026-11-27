@@ -188,7 +188,8 @@ struct WorkflowView: View {
     }
     private var hasEditor: Bool { creating || selectedPreset != nil }
     private var filteredPresets: [Preset] {
-        library.presets.filter { search.isEmpty || ($0.name + " " + $0.category).localizedCaseInsensitiveContains(search) }
+        let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
+        return library.presets.filter { query.isEmpty || ($0.name + " " + $0.category).localizedCaseInsensitiveContains(query) }
             .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
     private var dirty: Bool {

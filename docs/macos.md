@@ -42,7 +42,7 @@ The native menus provide Cut, Copy, Paste, Select All, Undo and Redo, plus Comma
 
 ## Source
 
-In [macos](../macos), `Sources/` contains the app interface, preset management, metadata reads/writes and file actions. `Info.plist` defines the app bundle. `AppIcon.icon` is the editable macOS icon source. `AppIcon.icns` is the static fallback derived from that design. `.gitignore` excludes build output and common local files. Exported personal libraries should be kept outside a public repository.
+In [macos](../macos), `Sources/` contains the app interface, preset management, metadata reads/writes and file actions. `Info.plist` defines the app bundle. `AppIconSource/` holds the editable Icon Composer source files (`icon.json` and `Assets/`) in a plain folder (staged as a temporary `AppIcon.icon` during builds to avoid cloud-sync/FileProvider package rename collisions; copy or rename a copy to `.icon` when editing in Icon Composer). `AppIcon.icns` is the static fallback derived from that design. `.gitignore` excludes build output and common local files. Exported personal libraries should be kept outside a public repository.
 
 ## Icon Composer artwork
 

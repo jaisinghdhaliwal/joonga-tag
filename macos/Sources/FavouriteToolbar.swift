@@ -4,17 +4,30 @@ struct FavouriteToolbar: View {
     @ObservedObject var library: Library
     let save: () -> Void
     @State private var showing = false
+    @Environment(\.controlActiveState) private var activeState
 
     var body: some View {
-        HStack(spacing: 2) {
-            Button(action: save) { Image(systemName: "star") }
-                .help("Save current location")
-                .accessibilityLabel("Save current location")
-                .disabled(library.busy)
-            Button { showing.toggle() } label: { Image(systemName: "chevron.down") }
-                .help("Show favourites")
-                .accessibilityLabel("Show favourites")
-                .popover(isPresented: $showing, arrowEdge: .bottom) {
+        HStack(spacing: 3) {
+            Button(action: save) {
+                Image(systemName: "star")
+                    .font(.system(size: 13.5, weight: .medium))
+                    .opacity(activeState == .inactive ? 0.45 : 1)
+                    .frame(minWidth: 18, minHeight: 28)
+                    .contentShape(Rectangle())
+            }
+            .help("Save current location")
+            .accessibilityLabel("Save current location")
+            .disabled(library.busy)
+            Button { showing.toggle() } label: {
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 10, weight: .semibold))
+                    .opacity(activeState == .inactive ? 0.45 : 1)
+                    .frame(minWidth: 12, minHeight: 28)
+                    .contentShape(Rectangle())
+            }
+            .help("Show favourites")
+            .accessibilityLabel("Show favourites")
+            .popover(isPresented: $showing, arrowEdge: .bottom) {
                     VStack(alignment: .leading, spacing: 6) {
                         Button("Save Current Location…") { showing = false; save() }
                             .buttonStyle(FavouriteHighlight())
@@ -51,7 +64,10 @@ struct FavouriteToolbar: View {
                         }
                     }.frame(width: 260).padding(10)
                 }
-        }.buttonStyle(.borderless)
+        }
+        .buttonStyle(.borderless)
+        .padding(.leading, 8)
+        .padding(.trailing, 10)
     }
 }
 

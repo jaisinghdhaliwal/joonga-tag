@@ -9,6 +9,7 @@ struct AboutJoongaView: View {
     @Environment(\.joongaAccent) private var accent
     @State private var release: MacAppUpdater.Release?
     @State private var busy = false
+    @State private var operation: Task<Void, Never>?
     @State private var status = ""
     private let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.0.0"
 
@@ -18,7 +19,10 @@ struct AboutJoongaView: View {
             Text("Joonga Tag").font(.title2.bold())
             Text("Version " + version).foregroundStyle(.secondary)
             if !status.isEmpty {
-                Text(status).font(.callout).textSelection(.enabled)
+                HStack(spacing: 8) {
+                    if busy { ProgressView().controlSize(.small).tint(accent.tint) }
+                    Text(status).font(.callout).textSelection(.enabled)
+                }
             }
             HStack {
                 Button("Check for Updates") { check() }.disabled(busy)
@@ -27,7 +31,11 @@ struct AboutJoongaView: View {
                         .buttonStyle(.borderedProminent).tint(accent.tint).disabled(busy)
                 }
                 Spacer()
-                Button("Done", action: close).keyboardShortcut(.cancelAction).disabled(busy)
+                if busy {
+                    Button("Cancel") { operation?.cancel() }.keyboardShortcut(.cancelAction)
+                } else {
+                    Button("Done", action: close).keyboardShortcut(.cancelAction)
+                }
             }
         }
         .frame(width: 435, alignment: .leading)
@@ -38,12 +46,14 @@ struct AboutJoongaView: View {
         busy = true
         release = nil
         status = "Checking GitHub…"
-        Task {
-            defer { busy = false }
+        operation = Task {
+            defer { busy = false; operation = nil }
             do {
-                release = try await MacAppUpdater.check(installed: version)
+                let result = try await MacAppUpdater.check(installed: version)
+                try Task.checkCancellation()
+                release = result
                 status = release.map { "Version \($0.version) is available." } ?? "You’re up to date."
-            } catch { status = "Update check failed. " + error.localizedDescription }
+            } catch { status = Task.isCancelled ? "Update check cancelled." : "Update check failed. " + error.localizedDescription }
         }
     }
 
@@ -54,15 +64,14 @@ struct AboutJoongaView: View {
         }
         busy = true
         status = "Downloading and verifying the update…"
-        Task {
-            defer { busy = false }
+        operation = Task {
+            defer { busy = false; operation = nil }
             do {
                 let destination = Bundle.main.bundleURL
                 let identifier = Bundle.main.bundleIdentifier
-                let staged = try await Task.detached {
-                    try await MacAppUpdater.prepare(release, destination: destination, identifier: identifier)
-                }.value
+                let staged = try await MacAppUpdater.prepare(release, destination: destination, identifier: identifier)
                 do {
+                    try Task.checkCancellation()
                     guard canInstall() else { throw MacAppUpdater.failure("Save or revert pending edits first.") }
                     try MacAppUpdater.launchSwap(staged: staged, destination: destination)
                 } catch {
@@ -70,7 +79,7 @@ struct AboutJoongaView: View {
                     throw error
                 }
                 restart()
-            } catch { status = "Update could not start. " + error.localizedDescription }
+            } catch { status = Task.isCancelled ? "Update cancelled." : "Update could not start. " + error.localizedDescription }
         }
     }
 }
@@ -145,7 +154,10 @@ enum MacAppUpdater {
             let input = try FileHandle(forReadingFrom: download)
             defer { try? input.close() }
             var checksum = SHA256()
-            while let data = try input.read(upToCount: 1024 * 1024), !data.isEmpty { checksum.update(data: data) }
+            while let data = try input.read(upToCount: 1024 * 1024), !data.isEmpty {
+                try Task.checkCancellation()
+                checksum.update(data: data)
+            }
             let actual = checksum.finalize().map { String(format: "%02x", $0) }.joined()
             guard actual == release.digest else { throw failure("Archive checksum did not match GitHub.") }
             try run("/usr/bin/ditto", ["-x", "-k", download.path, stage.path])
@@ -155,6 +167,7 @@ enum MacAppUpdater {
                 throw failure("The archive does not match this app and release.")
             }
             try run("/usr/bin/codesign", ["--verify", "--strict", "--all-architectures", candidate.path])
+            try Task.checkCancellation()
             return stage
         } catch {
             try? files.removeItem(at: stage)

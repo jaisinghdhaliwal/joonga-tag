@@ -67,7 +67,8 @@ internal sealed class WorkflowWindow : Window
     }
     private void Filter()
     {
-        loading=true;list.ItemsSource=workflows.Where(w=>$"{w.Name} {w.Category}".Contains(search.Text,StringComparison.OrdinalIgnoreCase)).OrderBy(w=>w.Name).ToArray();
+        var query = search.Text.Trim();
+        loading=true;list.ItemsSource=workflows.Where(w=>$"{w.Name} {w.Category}".Contains(query,StringComparison.OrdinalIgnoreCase)).OrderBy(w=>w.Name).ToArray();
         foreach(var w in list.Items.Cast<Workflow>().Where(w=>priorIDs.Contains(w.Id)))list.SelectedItems.Add(w);loading=false;
     }
     private void Update()

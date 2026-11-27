@@ -38,14 +38,23 @@ elif [[ "$icon_mode" != --compat-icon ]]; then
         exit 1
     fi
     icon_source=""
-    while IFS= read -r candidate; do
-        if [[ -f "$candidate/icon.json" ]]; then
-            icon_source="$candidate"
-            break
-        fi
-    done < <(ls -1dt "$PWD"/AppIcon*.icon 2>/dev/null || true)
+    icon_stage=""
+    if [[ -f "$PWD/AppIconSource/icon.json" ]]; then
+        icon_stage="$(mktemp -d)"
+        trap 'rm -rf "${icon_stage:-}"' EXIT
+        mkdir -p "$icon_stage/AppIcon.icon"
+        cp -R "$PWD/AppIconSource/." "$icon_stage/AppIcon.icon/"
+        icon_source="$icon_stage/AppIcon.icon"
+    else
+        while IFS= read -r candidate; do
+            if [[ -f "$candidate/icon.json" ]]; then
+                icon_source="$candidate"
+                break
+            fi
+        done < <(ls -1dt "$PWD"/AppIcon*.icon 2>/dev/null || true)
+    fi
     if [[ -z "$icon_source" ]]; then
-        echo "No valid AppIcon *.icon directory with icon.json found." >&2
+        echo "No valid AppIconSource or AppIcon *.icon directory with icon.json found." >&2
         exit 1
     fi
     icon_app_name="$(basename "$icon_source" .icon)"
