@@ -4,6 +4,7 @@ import SwiftUI
 /// Long batch logs stay readable and selectable instead of expanding a system alert.
 struct OperationResults: View {
     @ObservedObject var library: Library
+    @Environment(\.joongaAccent) private var accent
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 12) {
@@ -14,7 +15,7 @@ struct OperationResults: View {
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
-                Button("Done") { library.report = nil }.keyboardShortcut(.defaultAction)
+                Button("Done") { library.report = nil }.keyboardShortcut(.defaultAction).buttonStyle(.borderedProminent).tint(accent.tint)
             }.padding(18).background(.ultraThinMaterial)
             Divider()
             ScrollView {

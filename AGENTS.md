@@ -228,6 +228,17 @@ inspired by Apple Photos.
 
 ### Current state (2026-11-27)
 
+- Settings and Operation Results sheets' default **Done** buttons now use the
+  resolved Joonga accent (`.borderedProminent` + `accent.tint`) instead of the
+  system blue under Multicolour. System `NSAlert`/SwiftUI `.alert` default
+  buttons remain macOS-controlled. Type-checked only; not visually verified.
+
+- The macOS window now uses a transparent full-size-content titlebar with a
+  `.headerView` vibrancy strip over the toolbar area (matching the footer), and
+  the file-table column header tint is slightly more transparent (alpha `0.72`).
+  `arm64`/`x86_64` Swift compilation passed; the result is **not visually
+  verified** (screen capture was unavailable), so interactive GUI QA is open.
+
 - Moved the macOS Icon Composer source from `macos/AppIcon 13.icon` to the
   plain folder `macos/AppIconSource/` and updated `macos/build.command` to
   stage a temporary `AppIcon.icon` directory during builds, preventing macOS

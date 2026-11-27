@@ -349,7 +349,7 @@ struct SettingsView: View {
             Divider()
             HStack {
                 Spacer()
-                Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
+                Button("Done") { dismiss() }.keyboardShortcut(.defaultAction).buttonStyle(.borderedProminent).tint(accent.tint)
             }.padding(16).background(.ultraThinMaterial)
         }
         .frame(width: 600, height: 480)

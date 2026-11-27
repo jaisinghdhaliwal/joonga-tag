@@ -554,7 +554,7 @@ private final class TranslucentMediaHeaderView: NSTableHeaderView {
     private func updateTint() {
         effectiveAppearance.performAsCurrentDrawingAppearance {
             let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            layer?.backgroundColor = NSColor(white: dark ? 0.18 : 0.91, alpha: 0.86).cgColor
+            layer?.backgroundColor = NSColor(white: dark ? 0.18 : 0.91, alpha: 0.72).cgColor
         }
     }
 

@@ -818,6 +818,15 @@ struct Workspace:View {
     .transition(.opacity)
    }
   }
+  .overlay(alignment: .top) {
+   // Toolbar area uses the same header material as the footer.
+   GeometryReader { geo in
+    Vibrancy(material: .headerView, blendingMode: .behindWindow)
+     .frame(height: geo.safeAreaInsets.top)
+     .offset(y: -geo.safeAreaInsets.top)
+     .allowsHitTesting(false)
+   }
+  }
   .background(Vibrancy(material: .underWindowBackground, blendingMode: .behindWindow).ignoresSafeArea(.all, edges: .top))
    .sheet(isPresented: $library.showSettings) { SettingsView(library: library) }
    .sheet(isPresented: $library.showWorkflows) { WorkflowView(library:library) }.sheet(isPresented:Binding(get:{library.report != nil && !library.showWorkflows && !library.showSettings},set:{if !$0{library.report=nil}})) { OperationResults(library:library) }
@@ -888,7 +897,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSToolbarDel
    }
    previewWindow.enableQuickLook()
   }
-  window.title=productName; window.titleVisibility = .hidden; window.titlebarAppearsTransparent=false; window.toolbarStyle = .unified; window.minSize=NSSize(width:920,height:540); window.contentView=NSHostingView(rootView: Workspace(library: library).modifier(MacAccentModifier())); let toolbar=NSToolbar(identifier:"WorkspaceToolbar"); toolbar.delegate=self; toolbar.displayMode = .iconOnly; toolbar.centeredItemIdentifiers = [.init("workspace")]; window.toolbar=toolbar; window.toolbar?.showsBaselineSeparator = false; window.center(); window.setFrameAutosaveName("MetadataTransferWorkspace"); window.makeKeyAndOrderFront(nil);
+  window.title=productName; window.titleVisibility = .hidden; window.styleMask.insert(.fullSizeContentView); window.titlebarAppearsTransparent=true; window.toolbarStyle = .unified; window.minSize=NSSize(width:920,height:540); window.contentView=NSHostingView(rootView: Workspace(library: library).modifier(MacAccentModifier())); let toolbar=NSToolbar(identifier:"WorkspaceToolbar"); toolbar.delegate=self; toolbar.displayMode = .iconOnly; toolbar.centeredItemIdentifiers = [.init("workspace")]; window.toolbar=toolbar; window.toolbar?.showsBaselineSeparator = false; window.center(); window.setFrameAutosaveName("MetadataTransferWorkspace"); window.makeKeyAndOrderFront(nil);
   #if VISUAL_REVIEW
   if let sample=Bundle.main.resourceURL?.appendingPathComponent("Samples") {
    library.mode = .transfer; library.source=sample.appendingPathComponent("Originals"); library.destination=sample.appendingPathComponent("Exports"); library.scan()
