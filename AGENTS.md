@@ -21,6 +21,9 @@ Keep the record factual, dated and concise:
 - state uncertainty and untested work plainly—never turn an assumed result into
   a claim of verification.
 
+Commit and push completed changes to the working branch after verification.
+Keep unrelated pending work in a separate commit when requested.
+
 Never put personal workflow libraries, settings, media, credentials, signing
 material or local machine paths in this repository.
 
@@ -119,6 +122,8 @@ checkerboard list rows extending through empty space, native toolbar/menu
 behaviour and thumbnail-originated quick look. Joonga coral is the fallback
 brand accent only when System Settings → Accent Colour is Multicolour; an
 explicit user accent takes precedence. Do not use coral for ordinary body text.
+Declare `JoongaAccent` as the bundle accent in the compiled asset catalog so
+native menus and controls can use the same preference as SwiftUI views.
 
 **Windows:** use Windows 11 conventions: Mica/transparent backdrop when
 available, Fluent controls, modern icon-led commands, integrated title bar and
@@ -233,6 +238,12 @@ invocations for sidecars.
 | Windows ARM64 | `.\\windows\\Build.ps1 -Runtime win-arm64` | Same core checks; confirm native visual/runtime behaviour on ARM hardware. |
 
 ### Current state (2026-11-28)
+
+- The macOS build compiles `Appearance.xcassets` and declares its
+  `JoongaAccent` color as the native bundle accent. CI verifies the plist
+  registration. The universal static-icon build passed asset and signature
+  checks locally. Local Icon Composer compilation failed; native menu
+  highlighting still needs visual verification.
 
 - File menus across Metadata, Map and Transfer stage saved presets directly
   and expose metadata interchange:

@@ -23,16 +23,36 @@ xcrun lipo -create "build/Joonga Tag.arm64" "build/Joonga Tag.x86_64" -output "$
 cp Info.plist "$app/Contents/Info.plist"
 rm -f "$resources/Presets.json" "$resources/Assets.car" "$resources/AppIcon.icns"
 
+accent_name=JoongaAccent
+accent_catalog="$PWD/Appearance.xcassets"
+catalog="$PWD/build/icon-catalog"
+partial="$catalog/Icon-Info.plist"
+
+if [[ "$icon_mode" != --icon-catalog && -z "${DEVELOPER_DIR:-}" ]] &&
+    ! xcrun --find actool >/dev/null 2>&1 &&
+    [[ -d /Applications/Xcode.app/Contents/Developer ]]; then
+    export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
+fi
+
+compile_catalog() {
+    mkdir -p "$catalog"
+    rm -f "$catalog/Assets.car" "$partial"
+    xcrun actool --compile "$catalog" --output-partial-info-plist "$partial" \
+        --platform macosx --minimum-deployment-target "$deployment_target" --target-device mac \
+        --accent-color "$accent_name" "$accent_catalog" "$@" </dev/null
+    test -s "$catalog/Assets.car"
+    cp "$catalog/Assets.car" "$resources/Assets.car"
+}
+
 if [[ "$icon_mode" == --icon-catalog ]]; then
     /usr/bin/assetutil --validate-file "$2"
     cp "$2" "$resources/Assets.car"
     /usr/bin/plutil -insert CFBundleIconName -string AppIcon "$app/Contents/Info.plist"
-elif [[ "$icon_mode" != --compat-icon ]]; then
-    # Use full Xcode for Icon Composer even if Command Line Tools are selected for Swift.
-    if [[ -z "${DEVELOPER_DIR:-}" ]] && ! xcrun --find actool >/dev/null 2>&1 &&
-        [[ -d /Applications/Xcode.app/Contents/Developer ]]; then
-        export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
+elif [[ "$icon_mode" == --compat-icon ]]; then
+    if xcrun --find actool >/dev/null 2>&1; then
+        compile_catalog
     fi
+else
     if ! xcrun --find actool >/dev/null 2>&1; then
         echo "Set DEVELOPER_DIR to Xcode 26 or newer, or pass --compat-icon for the static icon." >&2
         exit 1
@@ -58,17 +78,15 @@ elif [[ "$icon_mode" != --compat-icon ]]; then
         exit 1
     fi
     icon_app_name="$(basename "$icon_source" .icon)"
-    catalog="$PWD/build/icon-catalog"
-    mkdir -p "$catalog"
-    rm -f "$catalog/Assets.car"
-    partial="$catalog/Icon-Info.plist"
-    xcrun actool --compile "$catalog" --output-partial-info-plist "$partial" \
-        --platform macosx --minimum-deployment-target "$deployment_target" --target-device mac \
-        --app-icon "$icon_app_name" --include-all-app-icons "$icon_source" </dev/null
-    test -s "$catalog/Assets.car"
-    cp "$catalog/Assets.car" "$resources/Assets.car"
+    compile_catalog --app-icon "$icon_app_name" --include-all-app-icons "$icon_source"
     icon_name="$(/usr/bin/plutil -extract CFBundleIconName raw "$partial" 2>/dev/null || printf "%s" "$icon_app_name")"
     /usr/bin/plutil -insert CFBundleIconName -string "$icon_name" "$app/Contents/Info.plist"
+fi
+
+if [[ -f "$resources/Assets.car" ]] &&
+    /usr/bin/assetutil --info "$resources/Assets.car" | /usr/bin/plutil -convert json -o - - |
+    /usr/bin/grep -F "\"Name\":\"$accent_name\"" >/dev/null; then
+    /usr/bin/plutil -insert NSAccentColorName -string "$accent_name" "$app/Contents/Info.plist"
 fi
 
 # Keep the full-resolution compatibility icon alongside the layered catalog.

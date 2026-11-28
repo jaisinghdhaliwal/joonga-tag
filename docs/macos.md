@@ -8,6 +8,10 @@ ExifTool 13.64 is bundled inside the app (`Contents/Resources/exiftool/`), so me
 
 Install Xcode 26 or newer and run `bash macos/build.command` from the repository root to compile the layered Icon Composer icon, download and verify the pinned ExifTool distribution (`13.64`), and assemble the app bundle. Set `EXIFTOOL_DIR` to an already-extracted ExifTool directory to build without downloading. If you already compiled this icon into an asset catalog, run `bash macos/build.command --icon-catalog /path/to/Assets.car` to reuse it. With Command Line Tools only, run `bash macos/build.command --compat-icon` to use the static compatibility icon. Both architectures are built and combined into `macos/build/Joonga Tag.app`.
 
+Native contextual menus use the bundled `JoongaAccent` color when macOS is
+set to Multicolour. Reused catalogs need the `JoongaAccent` color set to apply
+this accent. The static-icon build includes the color when `actool` is available.
+
 ## Preset library
 
 Select files in either pane and click a saved preset in the **Presets** menu to stage it for that selection. The list refreshes whenever you open the menu. Use **Manage Presets** to edit presets or choose a different target scope.

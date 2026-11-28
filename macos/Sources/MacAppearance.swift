@@ -12,7 +12,8 @@ struct MacAccent {
     }
 
     var tint: Color { Color(nsColor: usesBrandColor ? Self.coral : .controlAccentColor) }
-    private static let coral = NSColor(srgbRed: 249 / 255, green: 66 / 255, blue: 58 / 255, alpha: 1)
+    private static let coral = NSColor(named: "JoongaAccent")
+        ?? NSColor(srgbRed: 249 / 255, green: 66 / 255, blue: 58 / 255, alpha: 1)
     private static let ink = NSColor(srgbRed: 19 / 255, green: 30 / 255, blue: 41 / 255, alpha: 1)
 
     func selectionFill(active: Bool) -> Color {

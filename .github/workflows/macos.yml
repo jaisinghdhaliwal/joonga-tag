@@ -18,6 +18,7 @@ jobs:
         run: |
           bash macos/build.command
           test -s "macos/build/Joonga Tag.app/Contents/Resources/Assets.car"
+          test "$(plutil -extract NSAccentColorName raw "macos/build/Joonga Tag.app/Contents/Info.plist")" = JoongaAccent
           test -x "macos/build/Joonga Tag.app/Contents/Resources/exiftool/exiftool"
           "macos/build/Joonga Tag.app/Contents/Resources/exiftool/exiftool" -ver
           xcrun lipo "macos/build/Joonga Tag.app/Contents/MacOS/Joonga Tag" -verify_arch arm64 x86_64
