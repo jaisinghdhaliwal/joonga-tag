@@ -67,6 +67,8 @@ changes; do not stop at a technically functional layout.
 - Preserve media encoding. Metadata work uses ExifTool, not a transcoder.
 - Stage inspector edits, presets and map changes in memory. Do not write
   media until **Save Changes** is chosen.
+- Stage copied and imported XMP through the same draft pipeline. Export
+  per-file sidecars as `filename.ext.xmp` and preserve existing sidecars.
 - ExifTool keeps backups. Surface per-file success, warnings and failure;
   retain failed pending drafts for review.
 - Multi-selection is first-class: Command/Ctrl-click selects non-contiguous
@@ -139,6 +141,10 @@ inspired by Apple Photos.
 | `assets/` | Icon previews, SVGs and Icon Composer artwork. |
 | `docs/` | Platform setup, QA/validation and third-party notices. |
 | `.github/workflows/` | macOS and Windows build/test CI. |
+
+Each native UI has a `MetadataInterchange` file for the file-menu commands,
+clipboard, sidecar and CSV workflows. On Windows, `ExifService` owns ExifTool
+invocations for sidecars.
 
 ### macOS
 
@@ -226,7 +232,19 @@ inspired by Apple Photos.
 | Windows x64 | `.\\windows\\Build.ps1 -Runtime win-x64` | Build verifies ExifTool, publishes self-contained app and runs core tests. |
 | Windows ARM64 | `.\\windows\\Build.ps1 -Runtime win-arm64` | Same core checks; confirm native visual/runtime behaviour on ARM hardware. |
 
-### Current state (2026-11-27)
+### Current state (2026-11-28)
+
+- File menus across Metadata, Map and Transfer stage saved presets directly
+  and expose metadata interchange:
+  copy and stage scalar XMP tags, stage from one selected XMP sidecar for the
+  selected files, export sidecars without replacing existing files, and export
+  a CSV report. Import and paste go through the existing Save Changes workflow.
+  CSV export protects formula-like fields. CSV import, track-log sync, Apple
+  Photos integration and video artwork editing are separate, unimplemented work.
+  The universal macOS build passed strict signature verification with a
+  previously compiled Icon Composer catalog. Windows x64 and ARM64
+  compiled without warnings. All 48 core checks passed with bundled ExifTool
+  13.64. Native menu interactions remain to be verified.
 
 - Settings and Operation Results sheets' default **Done** buttons now use the
   resolved Joonga accent (`.borderedProminent` + `accent.tint`) instead of the

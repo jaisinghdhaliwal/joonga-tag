@@ -72,6 +72,21 @@ try
         var jpeg = Path.Combine(root,"géotag sample.jpg");
         var video = Path.Combine(root,"géotag sample.mp4");
         var noGps = Path.Combine(root,"edit.jpg");
+        var sidecar = Path.Combine(root, "photo.jpg.xmp");
+        var title = "Proof, with \"quotes\"";
+        Check((await exif.WriteAsync(noGps, [$"-XMP-dc:Title={title}"])).Success, "source photo gets an XMP title");
+        var photoBytes = File.ReadAllBytes(noGps);
+        Check((await exif.ExportXmpAsync(noGps, sidecar, CancellationToken.None)).Success, "export photo metadata to XMP");
+        var xmp = await exif.ReadScalarXmpAsync(sidecar, CancellationToken.None);
+        Check(xmp.GetValueOrDefault("XMP-dc:Title") == title &&
+            xmp.GetValueOrDefault("XMP-exifEX:LensModel") == "Test Lens", "read XMP title and mapped EXIF lens");
+        Check(photoBytes.SequenceEqual(File.ReadAllBytes(noGps)), "sidecar export does not modify source media");
+        var sidecarBytes = File.ReadAllBytes(sidecar);
+        Check(!(await exif.ExportXmpAsync(video, sidecar, CancellationToken.None)).Success &&
+            sidecarBytes.SequenceEqual(File.ReadAllBytes(sidecar)), "sidecar export preserves existing files");
+        Check((await exif.WriteAsync(video, [$"-XMP-dc:Title={xmp["XMP-dc:Title"]}"])).Success &&
+            (await exif.ReadScalarXmpAsync(video, CancellationToken.None)).GetValueOrDefault("XMP-dc:Title") == title,
+            "sidecar scalar metadata writes to MP4 and reads back");
         var batch = await exif.ReadWorkspaceBatchAsync([jpeg,video,noGps,Path.Combine(root,"missing.jpg")],CancellationToken.None);
         Check(batch.Count==3&&batch[jpeg].Location is {Latitude:0,Longitude:0}&&
             batch[video].Location is {Latitude:0,Longitude:0}&&batch[noGps].Location is null&&

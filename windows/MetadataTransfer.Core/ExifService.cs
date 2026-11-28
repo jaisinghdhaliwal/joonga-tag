@@ -71,6 +71,25 @@ public sealed class ExifService
         return doc.RootElement[0].EnumerateObject().ToDictionary(p=>p.Name,p=>p.Value.ValueKind == JsonValueKind.String ? p.Value.GetString() ?? "" : p.Value.ToString());
     }
 
+    public async Task<Dictionary<string,string>> ReadScalarXmpAsync(string path, CancellationToken cancel)
+    {
+        var (code, output, error) = await RunWithUtf8ArgsAsync(["-j", "-G1", "-s", "-XMP:all", Path.GetFullPath(path)], cancel);
+        if (code != 0) throw new IOException(error);
+        using var document = JsonDocument.Parse(output);
+        return document.RootElement[0].EnumerateObject()
+            .Where(property => property.Name.StartsWith("XMP-", StringComparison.Ordinal) &&
+                property.Value.ValueKind is JsonValueKind.String or JsonValueKind.Number)
+            .ToDictionary(property => property.Name, property => property.Value.ToString());
+    }
+
+    public async Task<OperationResult> ExportXmpAsync(string path, string destination, CancellationToken cancel)
+    {
+        if (File.Exists(destination)) return new(path, false, "Skipped existing sidecar: " + destination);
+        var (code, output, error) = await RunWithUtf8ArgsAsync(
+            ["-o", Path.GetFullPath(destination), Path.GetFullPath(path)], cancel);
+        return new(path, code == 0 && File.Exists(destination), output + error);
+    }
+
     public async Task<Dictionary<string, (Dictionary<string,string> Tags, GeoPoint? Location)>> ReadWorkspaceBatchAsync(
         IReadOnlyList<string> paths, CancellationToken cancel)
     {

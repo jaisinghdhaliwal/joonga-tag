@@ -55,6 +55,20 @@ public sealed partial class MainWindow : Window
         InitializeModes();
         foreach(var pane in new[]{originals,exports})
         {
+            if (pane.List.ContextMenu is { } menu)
+            {
+                var metadata = MetadataMenu(() => pane.SelectedPaths);
+                menu.Items.Add(new Separator());
+                var filenames = new MenuItem { Header="Copy filenames" };
+                filenames.Click += (_, _) => SetMediaClipboard(string.Join(Environment.NewLine, pane.SelectedPaths.Select(Path.GetFileName)));
+                menu.Items.Add(filenames);
+                menu.Items.Add(metadata);
+                menu.Opened += (_, _) =>
+                {
+                    filenames.IsEnabled = pane.SelectedPaths.Length > 0;
+                    metadata.IsEnabled = !busy && exif is not null && filenames.IsEnabled;
+                };
+            }
             pane.ChooseRequested+=()=>Choose(pane);pane.FilesDropped+=(paths,_)=>Receive(pane,paths);pane.ClearRequested+=()=>Clear(pane);
             pane.SelectionChanged+=()=>Selected(pane);pane.PreviewRequested+=Preview;pane.WorkflowRequested+=()=>OpenWorkflows();
             pane.CopyLocationRequested+=CopySelectedLocation;pane.PasteLocationRequested+=PasteSelectedLocation;
@@ -163,7 +177,8 @@ public sealed partial class MainWindow : Window
         AddAction(menu, "Manage presets…", () => OpenWorkflows(), !busy);
         AddAction(menu, "New preset", () => OpenWorkflows(true), !busy, "Ctrl+N");
         AddAction(menu, "Open preset library folder", OpenWorkflowLibrary);
-        PopulateSavedWorkflows(menu);
+        menu.Items.Add(new Separator());
+        PopulateSavedWorkflows(menu.Items, () => SelectedPaths);
         OpenPopup(button, menu);
     }
 
@@ -520,10 +535,8 @@ public sealed partial class MainWindow : Window
     }
     private void Preview(){if(SelectedPaths.Length>0)new PreviewWindow(SelectedPaths,this).Show();}
 
-    private void PopulateSavedWorkflows(ContextMenu menu)
+    private void PopulateSavedWorkflows(ItemCollection items, Func<string[]> targets)
     {
-        menu.Items.Add(new Separator());
-
         Workflow[] saved;
         try
         {
@@ -533,19 +546,19 @@ public sealed partial class MainWindow : Window
         }
         catch (Exception error)
         {
-            menu.Items.Add(new MenuItem { Header = "Could not load saved presets", IsEnabled = false });
+            items.Add(new MenuItem { Header = "Could not load saved presets", IsEnabled = false });
             status.Text = "Could not load presets: " + error.Message;
             return;
         }
         if (saved.Length == 0)
         {
-            menu.Items.Add(new MenuItem { Header = "No saved presets", IsEnabled = false });
+            items.Add(new MenuItem { Header = "No saved presets", IsEnabled = false });
             return;
         }
 
-        var targetCount = SelectedPaths.Length;
+        var targetCount = targets().Length;
         if (targetCount == 0)
-            menu.Items.Add(new MenuItem { Header = "Select files to apply a preset", IsEnabled = false });
+            items.Add(new MenuItem { Header = "Select files to apply a preset", IsEnabled = false });
         foreach (var workflow in saved)
         {
             var menuItem = new MenuItem
@@ -553,8 +566,8 @@ public sealed partial class MainWindow : Window
                 Header = workflow.Name.Replace("_", "__"),
                 IsEnabled = !busy && exif is not null && targetCount > 0
             };
-            menuItem.Click += async (_, _) => await ApplyWorkflow(workflow.Operations, SelectedPaths);
-            menu.Items.Add(menuItem);
+            menuItem.Click += async (_, _) => await ApplyWorkflow(workflow.Operations, targets());
+            items.Add(menuItem);
         }
     }
 

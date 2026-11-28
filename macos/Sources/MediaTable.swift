@@ -333,12 +333,45 @@ struct MediaTable: NSViewRepresentable {
             guard !library.selectedTargets.isEmpty else { return }
             for (title, action) in [
                 ("Quick Look", #selector(previewSelection)),
+                ("Open", #selector(openSelection)),
                 ("Reveal in Finder", #selector(revealSelection)),
+                ("Copy Paths", #selector(copySelectionPaths)),
+                ("Copy Filenames", #selector(copySelectionNames)),
                 ("Stage Preset…", #selector(stageWorkflow)),
             ] {
                 let item = menu.addItem(withTitle: title, action: action, keyEquivalent: "")
                 item.target = self
                 item.isEnabled = !library.busy
+            }
+            menu.addItem(.separator())
+            let root = menu.addItem(withTitle: "Metadata", action: nil, keyEquivalent: "")
+            let submenu = NSMenu(title: "Metadata")
+            submenu.autoenablesItems = false
+            root.submenu = submenu
+            let available = !library.busy && !library.mediaLoading && library.exif != nil
+            if !library.presets.isEmpty {
+                let presetRoot = submenu.addItem(withTitle: "Stage Saved Preset", action: nil, keyEquivalent: "")
+                let presets = NSMenu(title: "Stage Saved Preset")
+                presets.autoenablesItems = false
+                presetRoot.submenu = presets
+                presetRoot.isEnabled = available
+                for preset in library.presets.sorted(by: { $0.name.localizedStandardCompare($1.name) == .orderedAscending }) {
+                    let item = presets.addItem(withTitle: preset.name, action: #selector(stageSavedPreset(_:)), keyEquivalent: "")
+                    item.target = self
+                    item.representedObject = preset.id
+                }
+                submenu.addItem(.separator())
+            }
+            for (title, action, enabled) in [
+                ("Copy XMP Tags", #selector(copyXMPSelection), library.selectedTargets.count == 1),
+                ("Stage Copied XMP Tags", #selector(pasteXMPSelection), library.canPasteXMP),
+                ("Stage Tags from XMP Sidecar…", #selector(importSidecarSelection), true),
+                ("Export XMP Sidecars…", #selector(exportSidecarSelection), true),
+                ("Export Metadata as CSV…", #selector(exportCSVSelection), true),
+            ] {
+                let item = submenu.addItem(withTitle: title, action: action, keyEquivalent: "")
+                item.target = self
+                item.isEnabled = available && enabled
             }
             menu.addItem(.separator())
             let copyLoc = menu.addItem(withTitle: "Copy Location", action: #selector(copyLocation), keyEquivalent: "")
@@ -425,7 +458,24 @@ struct MediaTable: NSViewRepresentable {
 
         @objc private func previewSelection() { library.quickLook(library.selectedTargets) }
         @objc private func revealSelection() { NSWorkspace.shared.activateFileViewerSelecting(library.selectedTargets) }
+        @objc private func openSelection() { for url in library.selectedTargets { NSWorkspace.shared.open(url) } }
+        @objc private func copySelectionPaths() { copyText(library.selectedTargets.map(\.path)) }
+        @objc private func copySelectionNames() { copyText(library.selectedTargets.map(\.lastPathComponent)) }
+        private func copyText(_ items: [String]) {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(items.joined(separator: "\n"), forType: .string)
+        }
+        @objc private func copyXMPSelection() { if let url = library.selectedTargets.first { library.copyXMP(from: url) } }
+        @objc private func pasteXMPSelection() { library.pasteXMP(to: library.selectedTargets) }
+        @objc private func importSidecarSelection() { library.importSidecar(for: library.selectedTargets) }
+        @objc private func exportSidecarSelection() { library.exportSidecars(for: library.selectedTargets) }
+        @objc private func exportCSVSelection() { library.exportMetadataCSV(for: library.selectedTargets) }
         @objc private func stageWorkflow() { library.showWorkflows = true }
+        @objc private func stageSavedPreset(_ item: NSMenuItem) {
+            guard let id = item.representedObject as? String,
+                  let preset = library.presets.first(where: { $0.id == id }) else { return }
+            library.writeMetadata(preset.operations, to: library.selectedTargets)
+        }
         @objc private func copyLocation() { library.copySelectedLocation() }
         @objc private func pasteLocation() {
             if let point = library.pastedLocation() {

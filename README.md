@@ -12,6 +12,11 @@
 
 Get the latest builds from [GitHub Releases](https://github.com/jaisinghdhaliwal/joonga-tag/releases).
 
+Right-click files and open **Metadata** to stage a saved preset, copy XMP tags,
+stage tags from a sidecar, export XMP sidecars or save a CSV report. Staging
+handles supported single-line scalar XMP fields. Use **Save Changes** to write
+staged edits.
+
 Joonga Tag was previously called Joonga Metadata. On first launch it copies
 existing settings and presets into the new app’s storage. **About Joonga Tag**
 can check GitHub for newer releases and install verified updates.

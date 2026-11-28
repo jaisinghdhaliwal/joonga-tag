@@ -195,16 +195,20 @@ public sealed partial class MainWindow
         open.Click+=(_,_)=>{ if(SelectedPaths.FirstOrDefault() is string path) UI.Open(path); };
         var copyPath = new MenuItem{Header="Copy paths"};
         copyPath.Click+=(_,_)=>SetMediaClipboard(string.Join(Environment.NewLine,SelectedPaths));
+        var copyNames = new MenuItem { Header="Copy filenames" };
+        copyNames.Click+=(_,_)=>SetMediaClipboard(string.Join(Environment.NewLine,SelectedPaths.Select(Path.GetFileName)));
+        var metadata = MetadataMenu(() => SelectedPaths);
         var copyLocation = new MenuItem{Header="Copy location",InputGestureText="Ctrl+Shift+C"};
         copyLocation.Click+=(_,_)=>CopySelectedLocation();
         var pasteLocation = new MenuItem{Header="Paste location",InputGestureText="Ctrl+Shift+V"};
         pasteLocation.Click+=(_,_)=>PasteSelectedLocation();
         var remove = new MenuItem{Header="Remove from list",InputGestureText="Delete"};
         remove.Click+=(_,_)=>RemoveSelectedMedia();
-        foreach(var item in new[]{quick,open,reveal,copyPath,workflow,copyLocation,pasteLocation,remove})menu.Items.Add(item);
+        foreach(var item in new[]{quick,open,reveal,copyPath,copyNames,workflow,metadata,copyLocation,pasteLocation,remove})menu.Items.Add(item);
         menu.Opened+=(_,_)=>
         {
-            quick.IsEnabled=open.IsEnabled=reveal.IsEnabled=copyPath.IsEnabled=workflow.IsEnabled=remove.IsEnabled=!busy&&mediaSelection.Count>0;
+            quick.IsEnabled=open.IsEnabled=reveal.IsEnabled=copyPath.IsEnabled=copyNames.IsEnabled=workflow.IsEnabled=remove.IsEnabled=!busy&&mediaSelection.Count>0;
+            metadata.IsEnabled = !busy && exif is not null && mediaSelection.Count > 0;
             copyLocation.IsEnabled=!busy&&SelectedMapPoint() is not null;
             pasteLocation.IsEnabled=!busy&&exif is not null&&mediaSelection.Count>0;
         };

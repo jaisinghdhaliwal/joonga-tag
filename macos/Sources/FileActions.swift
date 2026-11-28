@@ -113,6 +113,26 @@ struct FileContextMenu: View {
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(targets.map(\.path).joined(separator: "\n"), forType: .string)
         }.disabled(targets.isEmpty)
+        Button("Copy Filenames") {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(targets.map(\.lastPathComponent).joined(separator: "\n"), forType: .string)
+        }.disabled(targets.isEmpty)
+        Menu("Metadata") {
+            if !library.presets.isEmpty {
+                Menu("Stage Saved Preset") {
+                    ForEach(library.presets.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }) { preset in
+                        Button(preset.name) { library.writeMetadata(preset.operations, to: targets) }
+                    }
+                }
+                Divider()
+            }
+            Button("Copy XMP Tags") { if let url = targets.first { library.copyXMP(from: url) } }.disabled(targets.count != 1)
+            Button("Stage Copied XMP Tags") { library.pasteXMP(to: targets) }.disabled(!library.canPasteXMP)
+            Divider()
+            Button("Stage Tags from XMP Sidecar…") { library.importSidecar(for: targets) }
+            Button("Export XMP Sidecars…") { library.exportSidecars(for: targets) }
+            Button("Export Metadata as CSV…") { library.exportMetadataCSV(for: targets) }
+        }.disabled(targets.isEmpty || library.busy || library.mediaLoading || library.exif == nil)
         Button("Copy Location") {
             guard targets.count == 1, let target = targets.first,
                   let point = library.location(for: target.path) else { return }
