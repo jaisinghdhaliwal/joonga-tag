@@ -237,7 +237,13 @@ invocations for sidecars.
 | Windows x64 | `.\\windows\\Build.ps1 -Runtime win-x64` | Build verifies ExifTool, publishes self-contained app and runs core tests. |
 | Windows ARM64 | `.\\windows\\Build.ps1 -Runtime win-arm64` | Same core checks; confirm native visual/runtime behaviour on ARM hardware. |
 
-### Current state (2026-11-28)
+### Current state (2026-11-29)
+
+- Both file menus preview timestamp offsets and GPX matches per file before
+  staging. Time correction handles common EXIF, XMP and QuickTime fields.
+  GPX uses capture timestamps with an explicit fallback UTC offset,
+  interpolates within track segments up to five minutes apart, and leaves
+  unmatched files unchanged.
 
 - The macOS build compiles `Appearance.xcassets` and declares its
   `JoongaAccent` color as the native bundle accent. CI verifies the plist
@@ -250,7 +256,7 @@ invocations for sidecars.
   copy and stage scalar XMP tags, stage from one selected XMP sidecar for the
   selected files, export sidecars without replacing existing files, and export
   a CSV report. Import and paste go through the existing Save Changes workflow.
-  CSV export protects formula-like fields. CSV import, track-log sync, Apple
+  CSV export protects formula-like fields. CSV import, Apple
   Photos integration and video artwork editing are separate, unimplemented work.
   The universal macOS build passed strict signature verification with a
   previously compiled Icon Composer catalog. Windows x64 and ARM64

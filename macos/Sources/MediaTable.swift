@@ -363,6 +363,8 @@ struct MediaTable: NSViewRepresentable {
                 submenu.addItem(.separator())
             }
             for (title, action, enabled) in [
+                ("Adjust Timestamps…", #selector(adjustTimestampsSelection), true),
+                ("Match GPX Track…", #selector(matchGPXSelection), true),
                 ("Copy XMP Tags", #selector(copyXMPSelection), library.selectedTargets.count == 1),
                 ("Stage Copied XMP Tags", #selector(pasteXMPSelection), library.canPasteXMP),
                 ("Stage Tags from XMP Sidecar…", #selector(importSidecarSelection), true),
@@ -470,6 +472,8 @@ struct MediaTable: NSViewRepresentable {
         @objc private func importSidecarSelection() { library.importSidecar(for: library.selectedTargets) }
         @objc private func exportSidecarSelection() { library.exportSidecars(for: library.selectedTargets) }
         @objc private func exportCSVSelection() { library.exportMetadataCSV(for: library.selectedTargets) }
+        @objc private func adjustTimestampsSelection() { library.adjustTimestamps(for: library.selectedTargets) }
+        @objc private func matchGPXSelection() { library.matchGPX(for: library.selectedTargets) }
         @objc private func stageWorkflow() { library.showWorkflows = true }
         @objc private func stageSavedPreset(_ item: NSMenuItem) {
             guard let id = item.representedObject as? String,

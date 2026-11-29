@@ -17,6 +17,9 @@ stage tags from a sidecar, export XMP sidecars or save a CSV report. Staging
 handles supported single-line scalar XMP fields. Use **Save Changes** to write
 staged edits.
 
+The same menu includes **Adjust Timestamps** and **Match GPX Track**. Review
+each file’s proposed dates or coordinates before staging the batch.
+
 Joonga Tag was previously called Joonga Metadata. On first launch it copies
 existing settings and presets into the new app’s storage. **About Joonga Tag**
 can check GitHub for newer releases and install verified updates.

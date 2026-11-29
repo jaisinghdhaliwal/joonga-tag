@@ -25,6 +25,9 @@ public sealed partial class MainWindow
             menu.Items.Add(item);
             return item;
         }
+        Add("Adjust timestamps…", async () => await AdjustTimestampsAsync(targets()));
+        Add("Match GPX track…", async () => await MatchGpxAsync(targets()));
+        menu.Items.Add(new Separator());
         var copyTags = Add("Copy XMP tags", async () =>
         {
             if (targets() is [var source]) await CopyXmpAsync(source);

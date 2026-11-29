@@ -118,6 +118,9 @@ struct FileContextMenu: View {
             NSPasteboard.general.setString(targets.map(\.lastPathComponent).joined(separator: "\n"), forType: .string)
         }.disabled(targets.isEmpty)
         Menu("Metadata") {
+            Button("Adjust Timestamps…") { library.adjustTimestamps(for: targets) }
+            Button("Match GPX Track…") { library.matchGPX(for: targets) }
+            Divider()
             if !library.presets.isEmpty {
                 Menu("Stage Saved Preset") {
                     ForEach(library.presets.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }) { preset in

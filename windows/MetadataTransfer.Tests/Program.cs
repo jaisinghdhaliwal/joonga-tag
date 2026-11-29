@@ -6,6 +6,17 @@ void Check(bool value,string label){if(!value)throw new Exception("FAILED: "+lab
 var root=Path.Combine(Path.GetTempPath(),"MetadataTransfer-tests-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(root);
 try
 {
+    var timestamp = CaptureTimestamp.Parse("2026:07:19 23:59:40.125+02:00");
+    Check(timestamp?.Shifted(30) == "2026:07:20 00:00:10.125+02:00", "shift preserves fraction and offset across midnight");
+    Check(CaptureTimestamp.Instant(new Dictionary<string,string>
+        { ["ExifIFD:DateTimeOriginal"]="2026:07:19 12:10:00", ["ExifIFD:OffsetTimeOriginal"]="+02:00" }, 0, -600)
+        == new DateTime(2026,7,19,10,0,0), "GPX matching uses the camera offset and clock correction");
+    var gpxPath = Path.Combine(root, "track.gpx");
+    File.WriteAllText(gpxPath, """<gpx xmlns="http://www.topografix.com/GPX/1/1"><trk><trkseg><trkpt lat="50" lon="179"><time>2026-07-19T10:00:00Z</time></trkpt><trkpt lat="52" lon="-179"><time>2026-07-19T10:02:00Z</time></trkpt><trkpt lat="54" lon="-178"><time>2026-07-19T10:20:00Z</time></trkpt></trkseg></trk></gpx>""");
+    var track = new GpxTrack(gpxPath);
+    Check(track.LocationAt("test", new DateTime(2026,7,19,10,1,0)) is { Latitude:51, Longitude:-180 },
+        "GPX interpolates across the antimeridian");
+    Check(track.LocationAt("test", new DateTime(2026,7,19,10,8,0)) is null, "GPX leaves long gaps unmatched");
     var source=Path.Combine(root,"originals");var export=Path.Combine(root,"exports");Directory.CreateDirectory(source);Directory.CreateDirectory(export);
     var a=Path.Combine(source,"Photo.ARW");var b=Path.Combine(export,"photo-HDR.AVIF");File.WriteAllText(a,"");File.WriteAllText(b,"");
     var pairs=Matching.Compare([a],[b]);Check(pairs.Length==1&&pairs[0].Matched,"case-insensitive HDR matching across image formats");
