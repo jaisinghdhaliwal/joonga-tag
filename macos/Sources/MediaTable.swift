@@ -368,7 +368,9 @@ struct MediaTable: NSViewRepresentable {
                 ("Copy XMP Tags", #selector(copyXMPSelection), library.selectedTargets.count == 1),
                 ("Stage Copied XMP Tags", #selector(pasteXMPSelection), library.canPasteXMP),
                 ("Stage Tags from XMP Sidecar…", #selector(importSidecarSelection), true),
+                ("Match Adjacent XMP Sidecars…", #selector(matchSidecarSelection), true),
                 ("Export XMP Sidecars…", #selector(exportSidecarSelection), true),
+                ("Import Metadata from CSV…", #selector(importCSVSelection), true),
                 ("Export Metadata as CSV…", #selector(exportCSVSelection), true),
             ] {
                 let item = submenu.addItem(withTitle: title, action: action, keyEquivalent: "")
@@ -470,6 +472,8 @@ struct MediaTable: NSViewRepresentable {
         @objc private func copyXMPSelection() { if let url = library.selectedTargets.first { library.copyXMP(from: url) } }
         @objc private func pasteXMPSelection() { library.pasteXMP(to: library.selectedTargets) }
         @objc private func importSidecarSelection() { library.importSidecar(for: library.selectedTargets) }
+        @objc private func matchSidecarSelection() { library.matchSidecars(for: library.selectedTargets) }
+        @objc private func importCSVSelection() { library.importMetadataCSV(for: library.selectedTargets) }
         @objc private func exportSidecarSelection() { library.exportSidecars(for: library.selectedTargets) }
         @objc private func exportCSVSelection() { library.exportMetadataCSV(for: library.selectedTargets) }
         @objc private func adjustTimestampsSelection() { library.adjustTimestamps(for: library.selectedTargets) }

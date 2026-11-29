@@ -239,6 +239,13 @@ invocations for sidecars.
 
 ### Current state (2026-11-29)
 
+- Both apps preview CSV imports matched by exact selected paths and import
+  supported scalar fields only. Empty cells leave existing tags unchanged.
+  Adjacent sidecar matching prefers `filename.ext.xmp` and falls back to
+  `filename.xmp` when the selected files are unambiguous. XMP copy and
+  sidecar import preserve list items, language variants and structures
+  using ExifTool's serialization. Writes still go through Save Changes.
+
 - Both file menus preview timestamp offsets and GPX matches per file before
   staging. Time correction handles common EXIF, XMP and QuickTime fields.
   GPX uses capture timestamps with an explicit fallback UTC offset,
@@ -253,10 +260,10 @@ invocations for sidecars.
 
 - File menus across Metadata, Map and Transfer stage saved presets directly
   and expose metadata interchange:
-  copy and stage scalar XMP tags, stage from one selected XMP sidecar for the
+  copy and stage XMP tags, stage from one selected XMP sidecar for the
   selected files, export sidecars without replacing existing files, and export
   a CSV report. Import and paste go through the existing Save Changes workflow.
-  CSV export protects formula-like fields. CSV import, Apple
+  CSV export protects formula-like fields. Apple
   Photos integration and video artwork editing are separate, unimplemented work.
   The universal macOS build passed strict signature verification with a
   previously compiled Icon Composer catalog. Windows x64 and ARM64

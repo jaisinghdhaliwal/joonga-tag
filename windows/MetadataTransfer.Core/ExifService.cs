@@ -82,6 +82,15 @@ public sealed class ExifService
             .ToDictionary(property => property.Name, property => property.Value.ToString());
     }
 
+    public async Task<string[]> ReadXmpOperationsAsync(string path, CancellationToken cancel)
+    {
+        var (code, output, error) = await RunWithUtf8ArgsAsync(
+            ["-j", "-struct", "-G1", "-s", "-a", "-XMP:all", Path.GetFullPath(path)], cancel);
+        if (code != 0) throw new IOException(error);
+        using var document = JsonDocument.Parse(output);
+        return InterchangeFormats.XmpOperations(document.RootElement[0]);
+    }
+
     public async Task<OperationResult> ExportXmpAsync(string path, string destination, CancellationToken cancel)
     {
         if (File.Exists(destination)) return new(path, false, "Skipped existing sidecar: " + destination);

@@ -133,7 +133,9 @@ struct FileContextMenu: View {
             Button("Stage Copied XMP Tags") { library.pasteXMP(to: targets) }.disabled(!library.canPasteXMP)
             Divider()
             Button("Stage Tags from XMP Sidecar…") { library.importSidecar(for: targets) }
+            Button("Match Adjacent XMP Sidecars…") { library.matchSidecars(for: targets) }
             Button("Export XMP Sidecars…") { library.exportSidecars(for: targets) }
+            Button("Import Metadata from CSV…") { library.importMetadataCSV(for: targets) }
             Button("Export Metadata as CSV…") { library.exportMetadataCSV(for: targets) }
         }.disabled(targets.isEmpty || library.busy || library.mediaLoading || library.exif == nil)
         Button("Copy Location") {

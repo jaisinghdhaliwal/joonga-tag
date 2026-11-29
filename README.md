@@ -13,9 +13,9 @@
 Get the latest builds from [GitHub Releases](https://github.com/jaisinghdhaliwal/joonga-tag/releases).
 
 Right-click files and open **Metadata** to stage a saved preset, copy XMP tags,
-stage tags from a sidecar, export XMP sidecars or save a CSV report. Staging
-handles supported single-line scalar XMP fields. Use **Save Changes** to write
-staged edits.
+stage tags from an adjacent or chosen sidecar, export XMP sidecars, or import
+and export a metadata CSV. CSV import matches selected paths in `SourceFile`
+and leaves blank cells alone. Use **Save Changes** to write staged edits.
 
 The same menu includes **Adjust Timestamps** and **Match GPX Track**. Review
 each file’s proposed dates or coordinates before staging the batch.

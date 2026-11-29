@@ -2,22 +2,27 @@ import AppKit
 import UniformTypeIdentifiers
 
 extension Library {
-    private static let xmpClipboard = NSPasteboard.PasteboardType("com.jaisinghdhaliwal.joongatag.xmp")
+    private static let xmpClipboard = NSPasteboard.PasteboardType("com.jaisinghdhaliwal.joongatag.xmp.v2")
     var canPasteXMP: Bool { NSPasteboard.general.availableType(from: [Self.xmpClipboard]) != nil }
 
     func copyXMP(from url: URL) {
-        readXMP(from: url) { tags in
-            guard let data = try? JSONEncoder().encode(tags) else { return }
+        readXMP(from: url) { operations in
+            guard let data = try? JSONEncoder().encode(operations) else { return }
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setData(data, forType: Self.xmpClipboard)
-            self.message = "Copied \(tags.count) scalar XMP tags."
+            self.message = "Copied XMP tags."
         }
     }
 
     func pasteXMP(to urls: [URL]) {
         guard let data = NSPasteboard.general.data(forType: Self.xmpClipboard),
-              let tags = try? JSONDecoder().decode([String: String].self, from: data) else { return }
-        stageXMP(tags, for: urls)
+              let operations = try? JSONDecoder().decode([String].self, from: data) else { return }
+        let valid = operations.filter {
+            $0.range(of: #"\A-XMP-(?!x:|xmpNote:)[A-Za-z0-9-]+:[A-Za-z][A-Za-z0-9-]*="#, options: .regularExpression) != nil &&
+                $0.rangeOfCharacter(from: .newlines) == nil && !$0.contains("\0")
+        }
+        guard valid.count == operations.count else { message = "Could not read the copied XMP tags."; return }
+        writeMetadata(valid, to: urls)
     }
 
     func importSidecar(for urls: [URL]) {
@@ -26,35 +31,104 @@ extension Library {
         picker.allowedContentTypes = [UTType(filenameExtension: "xmp") ?? .data]
         picker.prompt = "Stage Tags"
         guard picker.runModal() == .OK, let url = picker.url, url.pathExtension.lowercased() == "xmp" else { return }
-        readXMP(from: url) { self.stageXMP($0, for: urls) }
+        readXMP(from: url) { self.writeMetadata($0, to: urls) }
     }
 
-    private static func validXMP(_ tag: String, _ value: String) -> Bool {
-        !tag.hasPrefix("XMP-x:") && !tag.hasPrefix("XMP-xmpNote:")
-            && tag.range(of: #"\AXMP-[A-Za-z0-9-]+:[A-Za-z][A-Za-z0-9-]*\z"#, options: .regularExpression) != nil
-            && !value.isEmpty && value.rangeOfCharacter(from: .newlines) == nil && !value.contains("\0")
+    private func xmpOperations(from url: URL) -> [String] {
+        guard let data = runJSON(["-j", "-struct", "-G1", "-s", "-a", "-XMP:all", url.path]),
+              let rows = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]], let tags = rows.first else { return [] }
+        return InterchangeFormats.xmpOperations(tags)
     }
 
-    private func readXMP(from url: URL, completion: @escaping ([String: String]) -> Void) {
+    private func readXMP(from url: URL, completion: @escaping ([String]) -> Void) {
         guard !busy, !mediaLoading, exif != nil else { return }
         busy = true
         message = "Reading XMP tags…"
         DispatchQueue.global(qos: .userInitiated).async {
-            let tags = self.read(url).compactMapValues { $0 as? String ?? ($0 as? NSNumber)?.stringValue }
-                .filter { Self.validXMP($0.key, $0.value) }
+            let operations = self.xmpOperations(from: url)
             DispatchQueue.main.async {
                 self.busy = false
-                if tags.isEmpty { self.message = "No supported single-line XMP tags found." }
-                else { completion(tags) }
+                if operations.isEmpty { self.message = "No supported XMP tags found." }
+                else { completion(operations) }
             }
         }
     }
 
-    private func stageXMP(_ tags: [String: String], for urls: [URL]) {
+    func matchSidecars(for urls: [URL]) {
         guard !busy, !mediaLoading, exif != nil else { return }
-        let operations = tags.filter { Self.validXMP($0.key, $0.value) }.sorted { $0.key < $1.key }
-            .map { "-\($0.key)=\($0.value)" }
-        writeMetadata(operations, to: urls)
+        busy = true
+        message = "Finding XMP sidecars…"
+        let stems = Dictionary(grouping: urls) { $0.deletingPathExtension().path.lowercased() }
+        DispatchQueue.global(qos: .userInitiated).async {
+            let rows = urls.map { url -> (URL, [String], String) in
+                let exact = url.appendingPathExtension("xmp")
+                let stem = url.deletingPathExtension()
+                let alternate = stem.appendingPathExtension("xmp")
+                let sidecar: URL
+                if FileManager.default.fileExists(atPath: exact.path) { sidecar = exact }
+                else if stems[stem.path.lowercased()]?.count == 1, FileManager.default.fileExists(atPath: alternate.path) {
+                    sidecar = alternate
+                } else { return (url, [], "No unambiguous sidecar.") }
+                let operations = self.xmpOperations(from: sidecar)
+                return (url, operations, operations.isEmpty ? "No supported tags in \(sidecar.lastPathComponent)." : sidecar.lastPathComponent)
+            }
+            DispatchQueue.main.async {
+                self.busy = false
+                let count = rows.filter { !$0.1.isEmpty }.count
+                guard self.reviewBatch("Review Sidecar Matches", rows: rows.map { ($0.0, [$0.2]) }, canStage: count > 0) else { return }
+                for (url, operations, _) in rows { self.writeMetadata(operations, to: [url]) }
+                self.message = "Staged matching sidecars for \(count) files."
+            }
+        }
+    }
+
+    func importMetadataCSV(for urls: [URL]) {
+        guard !urls.isEmpty, !busy, !mediaLoading, exif != nil else { return }
+        let picker = NSOpenPanel()
+        picker.allowedContentTypes = [.commaSeparatedText]
+        guard picker.runModal() == .OK, let source = picker.url else { return }
+        let pending = drafts
+        busy = true
+        message = "Reading metadata CSV…"
+        DispatchQueue.global(qos: .userInitiated).async {
+            guard let input = try? String(contentsOf: source, encoding: .utf8),
+                  let document = try? InterchangeFormats.csvRows(input),
+                  let header = document.first, let pathIndex = header.firstIndex(of: "SourceFile") else {
+                DispatchQueue.main.async { self.busy = false; self.message = "Choose a UTF-8 CSV with a SourceFile column." }
+                return
+            }
+            let inputRows = Dictionary(grouping: document.dropFirst().filter { $0.count == header.count }) {
+                InterchangeFormats.unprotectCSV($0[pathIndex])
+            }
+            let columns = header.indices.filter { InterchangeFormats.csvTag(header[$0]) }
+            let changes = urls.map { url -> (URL, [String: String], [String]) in
+                guard let rows = inputRows[url.path], rows.count == 1, let row = rows.first else {
+                    return (url, [:], [inputRows[url.path] == nil ? "No matching SourceFile." : "Duplicate SourceFile rows."])
+                }
+                let current = self.read(url).merging(pending[url.path] ?? [:]) { _, draft in draft }
+                var values = [String: String]()
+                var details = [String]()
+                for index in columns {
+                    let value = InterchangeFormats.unprotectCSV(row[index])
+                    let tag = header[index]
+                    let before = current[tag].map { String(describing: $0) }
+                    guard !value.isEmpty, value.rangeOfCharacter(from: .newlines) == nil, !value.contains("\0"),
+                          !value.hasPrefix("["), !value.hasPrefix("{"), before != value, before != row[index] else { continue }
+                    values[tag] = value
+                    details.append("\(tag)  \(before ?? "Not set") → \(value)")
+                }
+                return (url, values, details.isEmpty ? ["No supported changes."] : details)
+            }
+            DispatchQueue.main.async {
+                self.busy = false
+                let count = changes.filter { !$0.1.isEmpty }.count
+                guard self.reviewBatch("Review CSV Changes", rows: changes.map { ($0.0, $0.2) }, canStage: count > 0) else { return }
+                for (url, values, _) in changes where !values.isEmpty {
+                    self.drafts[url.path, default: [:]].merge(values) { _, new in new }
+                }
+                self.message = "Staged CSV changes for \(count) files."
+            }
+        }
     }
 
     func exportSidecars(for urls: [URL]) {
@@ -114,7 +188,7 @@ extension Library {
 
     private static func csvCell(_ value: String) -> String {
         let initial = value.trimmingCharacters(in: .whitespacesAndNewlines).first
-        let safe = initial.map { "=+-@".contains($0) } == true ? "'" + value : value
+        let safe = value.hasPrefix("'") || initial.map { "=+-@".contains($0) } == true ? "'" + value : value
         return "\"" + safe.replacingOccurrences(of: "\"", with: "\"\"") + "\""
     }
 }

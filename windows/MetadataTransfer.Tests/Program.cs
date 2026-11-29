@@ -98,6 +98,17 @@ try
         Check((await exif.WriteAsync(video, [$"-XMP-dc:Title={xmp["XMP-dc:Title"]}"])).Success &&
             (await exif.ReadScalarXmpAsync(video, CancellationToken.None)).GetValueOrDefault("XMP-dc:Title") == title,
             "sidecar scalar metadata writes to MP4 and reads back");
+        var richTags = new[] { "-XMP-dc:Subject=first, item", "-XMP-dc:Subject=[second]",
+            "-XMP-dc:Title=Title", "-XMP-dc:Title-fr=Titre", "-XMP-iptcExt:LocationShown={City=Paris|, France}" };
+        Check((await exif.WriteAsync(noGps, richTags)).Success, "write list, translated and structured XMP fixture");
+        var richOperations = await exif.ReadXmpOperationsAsync(noGps, CancellationToken.None);
+        Check(richTags.All(richOperations.Contains) && (await exif.WriteAsync(jpeg, richOperations)).Success &&
+            richTags.All((await exif.ReadXmpOperationsAsync(jpeg, CancellationToken.None)).Contains),
+            "read, stage and write list, translated and structured XMP without flattening");
+        Check(InterchangeFormats.UnprotectCsv(InterchangeFormats.ProtectCsv("-1")) == "-1" &&
+            InterchangeFormats.UnprotectCsv(InterchangeFormats.ProtectCsv("'=literal")) == "'=literal" &&
+            !InterchangeFormats.ValidCsvField("File:FileName") && InterchangeFormats.ValidCsvField("ExifIFD:LensModel"),
+            "CSV export protection reverses and imports only metadata columns");
         var batch = await exif.ReadWorkspaceBatchAsync([jpeg,video,noGps,Path.Combine(root,"missing.jpg")],CancellationToken.None);
         Check(batch.Count==3&&batch[jpeg].Location is {Latitude:0,Longitude:0}&&
             batch[video].Location is {Latitude:0,Longitude:0}&&batch[noGps].Location is null&&
