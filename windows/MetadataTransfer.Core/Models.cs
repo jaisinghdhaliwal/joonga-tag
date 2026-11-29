@@ -87,6 +87,7 @@ public sealed class Settings
     public bool ShowInspector { get; set; } = true;
     public double MediaPaneWidth { get; set; } = 0;
     public Dictionary<string, List<string>> MediaColumns { get; set; } = [];
+    public List<string> PinnedMetadataTags { get; set; } = [];
     public double Width { get; set; } = 1360;
     public double Height { get; set; } = 860;
     public const string ProductFolder = "Joonga Tag";

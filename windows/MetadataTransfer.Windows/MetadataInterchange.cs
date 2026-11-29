@@ -27,6 +27,8 @@ public sealed partial class MainWindow
         }
         Add("Adjust timestamps…", async () => await AdjustTimestampsAsync(targets()));
         Add("Match GPX track…", async () => await MatchGpxAsync(targets()));
+        var setArtwork = Add("Set cover artwork…", async () => await StageCoverArtworkAsync(targets(), false));
+        var removeArtwork = Add("Remove cover artwork", async () => await StageCoverArtworkAsync(targets(), true));
         menu.Items.Add(new Separator());
         var copyTags = Add("Copy XMP tags", async () =>
         {
@@ -56,6 +58,7 @@ public sealed partial class MainWindow
             presets.Items.Clear();
             PopulateSavedWorkflows(presets.Items, targets);
             copyTags.IsEnabled = targets().Length == 1;
+            setArtwork.IsEnabled = removeArtwork.IsEnabled = ArtworkTargets(targets()).Length > 0;
             try { pasteTags.IsEnabled = Clipboard.ContainsData(XmpClipboard); }
             catch (System.Runtime.InteropServices.ExternalException) { pasteTags.IsEnabled = false; }
         };

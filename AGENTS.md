@@ -150,6 +150,8 @@ inspired by Apple Photos.
 Each native UI has a `MetadataInterchange` file for the file-menu commands,
 clipboard, sidecar and CSV workflows. On Windows, `ExifService` owns ExifTool
 invocations for sidecars.
+The timestamp and track matching logic lives in `TimeAndTrack` on each
+platform. On Windows the parsing and matching code is in the core project.
 
 ### macOS
 
@@ -239,6 +241,17 @@ invocations for sidecars.
 
 ### Current state (2026-11-29)
 
+- The inspector on both platforms has tag context menus for copying the
+  name/value, staging clipboard or other-pane values, and comparing one
+  tag across selected files. Pinned tags persist in Settings.json.
+  File context menus stage JPEG/PNG cover artwork or removal for MP4,
+  MOV and M4V. The chosen artwork file must remain available until Save Changes.
+  On macOS, File > Import from Photos uses the system picker to copy
+  individual photos and videos into a user-chosen folder for editing.
+  Photos library assets remain read-only to Joonga Tag.
+  The core suite passed 57 checks, including MP4 cover artwork round-trip.
+  Interactive macOS Photos picker and tag-menu checks are still open.
+
 - Both apps preview CSV imports matched by exact selected paths and import
   supported scalar fields only. Empty cells leave existing tags unchanged.
   Adjacent sidecar matching prefers `filename.ext.xmp` and falls back to
@@ -263,8 +276,7 @@ invocations for sidecars.
   copy and stage XMP tags, stage from one selected XMP sidecar for the
   selected files, export sidecars without replacing existing files, and export
   a CSV report. Import and paste go through the existing Save Changes workflow.
-  CSV export protects formula-like fields. Apple
-  Photos integration and video artwork editing are separate, unimplemented work.
+  CSV export protects formula-like fields.
   The universal macOS build passed strict signature verification with a
   previously compiled Icon Composer catalog. Windows x64 and ARM64
   compiled without warnings. All 48 core checks passed with bundled ExifTool

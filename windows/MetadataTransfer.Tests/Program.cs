@@ -109,6 +109,12 @@ try
             InterchangeFormats.UnprotectCsv(InterchangeFormats.ProtectCsv("'=literal")) == "'=literal" &&
             !InterchangeFormats.ValidCsvField("File:FileName") && InterchangeFormats.ValidCsvField("ExifIFD:LensModel"),
             "CSV export protection reverses and imports only metadata columns");
+        Check((await exif.WriteAsync(video, [$"-ItemList:CoverArt<={jpeg}"])).Success &&
+            (await exif.ReadAsync(video)).ContainsKey("ItemList:CoverArt"),
+            "attach JPEG cover artwork to an MP4 through the metadata writer");
+        Check((await exif.WriteAsync(video, ["-ItemList:CoverArt="])).Success &&
+            !(await exif.ReadAsync(video)).ContainsKey("ItemList:CoverArt"),
+            "remove embedded cover artwork through the metadata writer");
         var batch = await exif.ReadWorkspaceBatchAsync([jpeg,video,noGps,Path.Combine(root,"missing.jpg")],CancellationToken.None);
         Check(batch.Count==3&&batch[jpeg].Location is {Latitude:0,Longitude:0}&&
             batch[video].Location is {Latitude:0,Longitude:0}&&batch[noGps].Location is null&&

@@ -34,6 +34,7 @@ final class Library: ObservableObject {
  @Published var presets = [Preset]()
  @Published var showWorkflows = false
  @Published var showSettings = false
+ @Published var showPhotosImport = false
  @Published var drafts = [String: [String: String]]() { didSet { pendingVersion += 1 } }
  @Published var editOriginal = false
  @Published var editing = true
@@ -586,11 +587,12 @@ func category(_ row:MetadataRow)->String {
 func readable(_ text:String)->String { text.replacingOccurrences(of:"([a-z])([A-Z])",with:"$1 $2",options:.regularExpression) }
 struct Inspector: View {
  @ObservedObject var library:Library
- let categories=["Information","Camera & Lens","Capture Settings","Dates & Times","Location","Video","Audio","Colour","Other Metadata"]
+ let categories=["Pinned Tags","Information","Camera & Lens","Capture Settings","Dates & Times","Location","Video","Audio","Colour","Other Metadata"]
  @Environment(\.accessibilityReduceMotion) private var reduceMotion
  @Environment(\.joongaAccent) private var accent
  @State private var metadataSearch = ""
- @State private var expanded:Set<String>=["Information","Camera & Lens","Capture Settings","Dates & Times","Location","Video","Audio","Colour"]
+ @State private var expanded:Set<String>=["Pinned Tags","Information","Camera & Lens","Capture Settings","Dates & Times","Location","Video","Audio","Colour"]
+ @State private var pinnedTags = Set(JoongaTagStorage.stringArray(forKey: "PinnedMetadataTags") ?? [])
  var searchQuery: String { metadataSearch.trimmingCharacters(in: .whitespacesAndNewlines) }
  var multiSelection: Bool { library.selectedTargets.count > 1 }
  var canCompare: Bool { library.mode == .transfer && (multiSelection || library.selected?.status == "Matched") }
@@ -606,7 +608,7 @@ struct Inspector: View {
   VStack(spacing:0) {
    if let selected=library.selected {
     let visibleRows = rows
-    let groupedRows = Dictionary(grouping: visibleRows, by: category)
+    let groupedRows = Dictionary(grouping: visibleRows) { pinnedTags.contains($0.id) ? "Pinned Tags" : category($0) }
     ScrollViewReader { scroll in
     ScrollView {
      LazyVStack(alignment:.leading,spacing:0) {
@@ -743,6 +745,8 @@ struct Inspector: View {
              }
             }.font(.system(size:11)).multilineTextAlignment(.trailing).textSelection(.enabled).frame(maxWidth:.infinity,alignment:.trailing)
            }.padding(.vertical,7)
+            .contentShape(Rectangle())
+            .contextMenu { TagContextMenu(library: library, row: row, pinned: $pinnedTags) }
            Divider().opacity(0.5)
           }
          }
@@ -829,7 +833,8 @@ struct Workspace:View {
   }
   .background(Vibrancy(material: .underWindowBackground, blendingMode: .behindWindow).ignoresSafeArea(.all, edges: .top))
    .sheet(isPresented: $library.showSettings) { SettingsView(library: library) }
-   .sheet(isPresented: $library.showWorkflows) { WorkflowView(library:library) }.sheet(isPresented:Binding(get:{library.report != nil && !library.showWorkflows && !library.showSettings},set:{if !$0{library.report=nil}})) { OperationResults(library:library) }
+   .sheet(isPresented: $library.showPhotosImport) { PhotosImportView(library: library) }
+   .sheet(isPresented: $library.showWorkflows) { WorkflowView(library:library) }.sheet(isPresented:Binding(get:{library.report != nil && !library.showWorkflows && !library.showSettings && !library.showPhotosImport},set:{if !$0{library.report=nil}})) { OperationResults(library:library) }
  }
 }
 final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSToolbarDelegate, NSToolbarItemValidation, NSMenuItemValidation, NSMenuDelegate {
@@ -993,6 +998,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSToolbarDel
 
   let file = addMenu("File")
   command(file, "Add Files or Folders…", #selector(addFilesOrFolders), key: "o").keyEquivalentModifierMask = [.command, .option]
+  command(file, "Import from Photos…", #selector(importFromPhotos))
   command(file, "Remove Selected Files", #selector(removeSelectedFiles))
   command(file, "Clear All Files", #selector(clearFiles))
   file.addItem(.separator())
@@ -1060,6 +1066,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSToolbarDel
   else if !library.busy { library.chooseMedia() }
  }
  @objc private func openExports() { library.openOrChooseFolder(originals: false) }
+ @objc private func importFromPhotos() { library.showPhotosImport = true }
  @objc private func addFilesOrFolders() {
   if library.mode == .transfer { library.choose(true) }
   else if !library.busy { library.chooseMedia() }
@@ -1159,6 +1166,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSToolbarDel
   case #selector(openExports): return workspaceAvailable && library.mode == .transfer && library.destination != nil
   case #selector(removeSelectedFiles): return workspaceAvailable && library.mode != .transfer && !library.mediaSelection.isEmpty
   case #selector(clearFiles): return workspaceAvailable && !library.mediaLoading && hasLoadedFiles
+  case #selector(importFromPhotos): return workspaceAvailable && !library.mediaLoading
   case #selector(copyMetadata): return workspaceAvailable && library.mode == .transfer && library.matched > 0 && library.exif != nil
   case #selector(copyLocation): return workspaceAvailable && library.selectedLocation != nil
   case #selector(pasteLocation): return workspaceAvailable && library.exif != nil && !library.selectedTargets.isEmpty

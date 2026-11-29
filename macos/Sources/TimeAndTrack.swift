@@ -262,10 +262,11 @@ extension Library {
         return nil
     }
 
-    func reviewBatch(_ title: String, rows: [(URL, [String])], canStage: Bool = true) -> Bool {
+    func reviewBatch(_ title: String, rows: [(URL, [String])], canStage: Bool = true,
+                     detail: String = "Staged edits are written when you choose Save Changes.") -> Bool {
         let alert = NSAlert()
         alert.messageText = title
-        alert.informativeText = "Staged edits are written when you choose Save Changes."
+        alert.informativeText = detail
         let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 640, height: 260))
         let details = NSTextView(frame: scroll.bounds)
         details.isEditable = false

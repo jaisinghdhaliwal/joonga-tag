@@ -365,6 +365,8 @@ struct MediaTable: NSViewRepresentable {
             for (title, action, enabled) in [
                 ("Adjust Timestamps…", #selector(adjustTimestampsSelection), true),
                 ("Match GPX Track…", #selector(matchGPXSelection), true),
+                ("Set Cover Artwork…", #selector(stageCoverSelection), !library.artworkTargets(library.selectedTargets).isEmpty),
+                ("Remove Cover Artwork", #selector(removeCoverSelection), !library.artworkTargets(library.selectedTargets).isEmpty),
                 ("Copy XMP Tags", #selector(copyXMPSelection), library.selectedTargets.count == 1),
                 ("Stage Copied XMP Tags", #selector(pasteXMPSelection), library.canPasteXMP),
                 ("Stage Tags from XMP Sidecar…", #selector(importSidecarSelection), true),
@@ -478,6 +480,8 @@ struct MediaTable: NSViewRepresentable {
         @objc private func exportCSVSelection() { library.exportMetadataCSV(for: library.selectedTargets) }
         @objc private func adjustTimestampsSelection() { library.adjustTimestamps(for: library.selectedTargets) }
         @objc private func matchGPXSelection() { library.matchGPX(for: library.selectedTargets) }
+        @objc private func stageCoverSelection() { library.stageCoverArtwork(for: library.selectedTargets) }
+        @objc private func removeCoverSelection() { library.removeCoverArtwork(for: library.selectedTargets) }
         @objc private func stageWorkflow() { library.showWorkflows = true }
         @objc private func stageSavedPreset(_ item: NSMenuItem) {
             guard let id = item.representedObject as? String,

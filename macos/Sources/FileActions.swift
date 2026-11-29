@@ -120,6 +120,10 @@ struct FileContextMenu: View {
         Menu("Metadata") {
             Button("Adjust Timestamps…") { library.adjustTimestamps(for: targets) }
             Button("Match GPX Track…") { library.matchGPX(for: targets) }
+            if !library.artworkTargets(targets).isEmpty {
+                Button("Set Cover Artwork…") { library.stageCoverArtwork(for: targets) }
+                Button("Remove Cover Artwork") { library.removeCoverArtwork(for: targets) }
+            }
             Divider()
             if !library.presets.isEmpty {
                 Menu("Stage Saved Preset") {

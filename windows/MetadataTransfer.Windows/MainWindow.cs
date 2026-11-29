@@ -77,6 +77,13 @@ public sealed partial class MainWindow : Window
         exports.ClearDefaultRequested+=()=>{settings.DefaultExports=null;SaveSettings();status.Text="Default exports folder cleared.";};
         inspector.HideRequested=ToggleInspector;inspector.Stage=Stage;inspector.DraftValue=DraftValue;inspector.SaveRequested=SaveEdits;inspector.RevertRequested=()=>{foreach(var p in SelectedPaths){drafts.Remove(p);locationDrafts.Remove(p);workflowDrafts.Remove(p);}inspector.RefreshFields();UpdatePending();};
         inspector.MapRequested += _ => OpenMapFromTransfer();
+        inspector.PinnedTags = settings.PinnedMetadataTags.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        inspector.PinnedTagsChanged = () =>
+        {
+            settings.PinnedMetadataTags = inspector.PinnedTags.Order(StringComparer.OrdinalIgnoreCase).ToList();
+            SaveSettings();
+        };
+        inspector.CompareTag = CompareInspectorTag;
         PreviewKeyDown+=OnKey;
         SizeChanged+=(_,_)=> { if(mode!=WorkspaceMode.Transfer) ConstrainMediaPane(); };
         Closing+=(_,e)=>
@@ -403,6 +410,31 @@ public sealed partial class MainWindow : Window
     private void Stage(string tag,string value)
     {
         foreach(var path in SelectedPaths){if(!drafts.TryGetValue(path,out var values))drafts[path]=values=new();values[tag]=value;}UpdatePending();
+    }
+    private async void CompareInspectorTag(string tag, string[] targets)
+    {
+        if (exif is not { } tool || targets.Length < 2) return;
+        var results = new List<string>();
+        await RunOperation(async token =>
+        {
+            foreach (var path in targets)
+            {
+                string display;
+                if (drafts.GetValueOrDefault(path)?.TryGetValue(tag, out var draft) == true)
+                    display = draft.Length == 0 ? "Pending removal" : draft + " (pending)";
+                else
+                {
+                    var tags = await tool.ReadAsync(path, token);
+                    display = tags.GetValueOrDefault(tag) ??
+                        Metadata.Build([tags], []).FirstOrDefault(field => field.Tag.Equals(tag, StringComparison.OrdinalIgnoreCase))?.Value ?? "";
+                    if (display.Length == 0) display = "Not set";
+                }
+                results.Add(path + "\n  " + display);
+            }
+            token.ThrowIfCancellationRequested();
+            UI.Results(this, "Compare " + tag, string.Join("\n\n", results));
+            status.Text = "";
+        }, "Reading " + tag + "…");
     }
     private (string? Value, bool Mixed) DraftValue(string tag)
     {

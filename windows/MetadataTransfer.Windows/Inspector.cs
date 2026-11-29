@@ -13,6 +13,7 @@ internal sealed class Inspector : DockPanel
     private readonly CheckBox edit=new(){Content="Edit metadata",Margin=new Thickness(4,10,0,10)};
     private readonly CheckBox differences=new(){Content="Differences only",Margin=new Thickness(4,4,0,8)};
     private readonly StackPanel groups=new();
+    private readonly ContextMenu tagMenu = new();
     private readonly ComboBox sectionJump=new(){MinWidth=150,MaxHeight=32,VerticalAlignment=VerticalAlignment.Center,Visibility=Visibility.Collapsed};
     private readonly TextBlock heading=UI.Text("Preview",14,true);
     private readonly TextBlock title=UI.Text("No selection",16,true),description=UI.Muted("Select a file to preview its metadata.");
@@ -29,6 +30,9 @@ internal sealed class Inspector : DockPanel
     private int pending, imageVersion;
     private string? thumbnailPath, readMessage;
     public Action<string,string>? Stage;
+    public HashSet<string> PinnedTags { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+    public Action? PinnedTagsChanged;
+    public Action<string,string[]>? CompareTag;
     public Func<string,(string? Value,bool Mixed)>? DraftValue;
     public Action? SaveRequested,RevertRequested,HideRequested;
     public event Action<GeoPoint[]>? MapRequested;
@@ -160,9 +164,9 @@ internal sealed class Inspector : DockPanel
             (query.Length==0||$"{f.Category} {Metadata.Readable(f.Name)} {f.Tag} {f.Value} {f.Reference}".Contains(query,StringComparison.OrdinalIgnoreCase))).ToArray();
         bool showLocation = query.Length == 0 || "Location GPS Map".Contains(query,StringComparison.OrdinalIgnoreCase);
         if(filtered.Length==0 && (!showLocation||workspaceEditing)){groups.Children.Add(UI.Muted("No matching metadata."));return;}
-        foreach(var category in Metadata.Categories)
+        foreach(var category in Metadata.Categories.Prepend("Pinned Tags"))
         {
-            var values=filtered.Where(f=>f.Category==category).ToArray();
+            var values=filtered.Where(f=>(PinnedTags.Contains(f.Tag) ? "Pinned Tags" : f.Category)==category).ToArray();
             bool showMap = !workspaceEditing && category == "Location" && showLocation;
             if (values.Length == 0 && !showMap) continue;
             var section=new Expander{Header=category,IsExpanded=!collapsed.Contains(category)||query.Length>0,Margin=new Thickness(0,8,0,4),FontWeight=FontWeights.SemiBold};
@@ -177,6 +181,9 @@ internal sealed class Inspector : DockPanel
             {
                 var row=new Grid{Margin=new Thickness(0,5,0,5)};row.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(1,GridUnitType.Star)});row.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(1.3,GridUnitType.Star)});
                 var label=UI.Muted(Metadata.Readable(f.Name));label.ToolTip=f.Tag;label.VerticalAlignment=VerticalAlignment.Top;label.Margin=new Thickness(0,7,10,0);row.Children.Add(label);
+                row.Background = Brushes.Transparent;
+                row.ContextMenu = tagMenu;
+                row.ContextMenuOpening += (_, _) => PopulateTagMenu(f);
                 var valuePanel=new StackPanel();Grid.SetColumn(valuePanel,1);row.Children.Add(valuePanel);
                 if(Editing&&f.WriteTag is not null)
                 {
@@ -213,5 +220,54 @@ internal sealed class Inspector : DockPanel
             sectionJump.Visibility=names.Length>0?Visibility.Visible:Visibility.Collapsed;
             sectionJump.ToolTip="Jump to section";
         }
+    }
+
+    private void PopulateTagMenu(MetadataField field)
+    {
+        tagMenu.Items.Clear();
+        void Add(string title, Action click, bool enabled = true)
+        {
+            var item = new MenuItem { Header = title, IsEnabled = enabled };
+            item.Click += (_, _) => click();
+            tagMenu.Items.Add(item);
+        }
+        void ClipboardAction(Action action)
+        {
+            try { action(); }
+            catch (System.Runtime.InteropServices.ExternalException)
+            { UI.Dialog(Application.Current.MainWindow, "The clipboard is unavailable.", "Clipboard"); }
+        }
+        string? DisplayValue()
+        {
+            var (draft, mixed) = field.WriteTag is { } writeTag ? DraftValue?.Invoke(writeTag) ?? default : default;
+            return mixed ? null : draft ?? (field.Mixed || field.Value.Length == 0 ? null : field.Value);
+        }
+        void StageValue(string tag, string value)
+        {
+            if (value.Length > 0 && WorkflowRules.Valid($"-{tag}={value}"))
+            {
+                Stage?.Invoke(tag, value);
+                Render();
+            }
+        }
+        Add("Copy tag name", () => ClipboardAction(() => Clipboard.SetText(field.Tag)));
+        Add("Copy value", () => ClipboardAction(() =>
+        {
+            if (DisplayValue() is { Length: > 0 } value) Clipboard.SetText(value);
+        }), DisplayValue() is { Length: > 0 });
+        if (field.WriteTag is { } tag)
+        {
+            Add("Stage clipboard value", () => ClipboardAction(() => StageValue(tag, Clipboard.GetText())));
+            if (paths.Length == 1 && field.Reference is { Length: > 0 } reference)
+                Add("Stage other pane’s value", () => StageValue(tag, reference));
+        }
+        Add("Compare values across files…", () => CompareTag?.Invoke(field.Tag, paths), paths.Length > 1);
+        tagMenu.Items.Add(new Separator());
+        Add(PinnedTags.Contains(field.Tag) ? "Unpin tag" : "Pin tag", () =>
+        {
+            if (!PinnedTags.Add(field.Tag)) PinnedTags.Remove(field.Tag);
+            PinnedTagsChanged?.Invoke();
+            Render();
+        });
     }
 }

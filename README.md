@@ -19,6 +19,10 @@ and leaves blank cells alone. Use **Save Changes** to write staged edits.
 
 The same menu includes **Adjust Timestamps** and **Match GPX Track**. Review
 each file’s proposed dates or coordinates before staging the batch.
+It also stages JPEG or PNG cover artwork for MP4, MOV and M4V files.
+Right-click a tag in the inspector to copy, compare, paste or pin it.
+On macOS, **File → Import from Photos** copies selected media into a folder
+you choose and opens those copies for editing.
 
 Joonga Tag was previously called Joonga Metadata. On first launch it copies
 existing settings and presets into the new app’s storage. **About Joonga Tag**
