@@ -26,6 +26,20 @@ try
     Check(!Matching.Compare([a],[Path.Combine(export,"Photo.mp4")])[0].Matched,"never match photo to video");
     Check(!Matching.Compare([a,a.Replace(".ARW",".DNG")],[b])[0].Matched,"ambiguous originals skipped");
     Check(!Matching.Compare([a],[a])[0].Matched,"same path copy skipped");
+    var paris = Path.Combine(source, "Trip", "Paris", "Photo.ARW");
+    var geneva = Path.Combine(source, "Trip", "Geneva", "Photo.NEF");
+    var parisExport = Path.Combine(export, "Trip", "Paris", "PHOTO-HDR.avif");
+    Check(Matching.Compare([paris, geneva], [parisExport], source, export)[0].Original == paris,
+        "mirrored folder resolves duplicate HDR stems across extensions");
+    Check(!Matching.Compare([paris, geneva], [parisExport])[0].Matched,
+        "loose-file matches never guess folder roots");
+    Check(!Matching.Compare([paris, geneva], [b], source, export)[0].Matched,
+        "a flattened export remains ambiguous");
+    Check(!Matching.Compare([paris, geneva, Path.ChangeExtension(paris, "dng")], [parisExport], source, export)[0].Matched,
+        "duplicate originals inside a mirrored folder remain ambiguous");
+    var hdr = Path.Combine(source, "Other", "Photo-HDR.dng");
+    Check(Matching.Compare([paris, geneva, hdr], [parisExport], source, export)[0].Original == hdr,
+        "exact HDR stem takes precedence over a mirrored suffix fallback");
     Directory.CreateDirectory(Path.Combine(source,"nested"));File.WriteAllText(Path.Combine(source,"nested","Clip.MP4"),"");
     Check(Matching.Expand([source]).Count==2,"recursive media expansion");
     Check(Matching.Expand([source,a]).Count==2,"overlapping drops deduplicated");

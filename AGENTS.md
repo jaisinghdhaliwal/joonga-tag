@@ -100,7 +100,10 @@ All modes share loaded files and selection where the platform permits.
 | Transfer | Match originals to exports and copy writable metadata to matching export files. |
 
 Matching is case-insensitive by filename stem across extensions. A trailing
-`-HDR` suffix may match an unsuffixed original. Skip ambiguous and same-path
+`-HDR` suffix may match an unsuffixed original when the exact stem has no candidates.
+When both panes have a selected folder and the stem is ambiguous, a unique
+original in the same relative parent folder resolves the match. Loose-file
+selections have no implicit root. Skip unresolved duplicates and same-path
 matches. Folder scans are recursive; individual files and folders can be
 dropped into either pane.
 
@@ -240,6 +243,14 @@ platform. On Windows the parsing and matching code is in the core project.
 | Windows ARM64 | `.\\windows\\Build.ps1 -Runtime win-arm64` | Same core checks; confirm native visual/runtime behaviour on ARM hardware. |
 
 ### Current state (2026-11-30)
+
+- Transfer resolves repeated filenames in mirrored folder trees on both
+  platforms. The macOS matcher lives in `TransferMatching.swift`. Appending
+  individual files to a folder-backed Mac pane preserves its scanned files.
+- Verified folder drops followed by loose-file appends in both Mac panes,
+  six native Swift matching scenarios, 64 core checks, clean Windows
+  x64/ARM64 cross-builds and the universal macOS build with strict signature
+  verification. Windows desktop interaction remains untested.
 
 - Both batch reviews support including or excluding every eligible visible file.
   Filtering preserves hidden selections. The visible count follows the search

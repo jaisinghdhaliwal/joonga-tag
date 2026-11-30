@@ -46,7 +46,7 @@ Metadata and Map share a resizable file pane and selection, with separate column
 
 ## How it works
 
-1. Drop original and exported files or folders into their respective panes. The app matches filenames across extensions and recognises HDR suffixes. Click a pane’s folder icon to open its location in Finder or Explorer.
+1. Drop original and exported files or folders into their respective panes. The app matches filenames across extensions and recognises HDR suffixes. If two originals share a filename, selecting folders with the same subfolder structure lets Joonga Tag distinguish them. It skips exports that still have multiple possible originals. Click a pane’s folder icon to open its location in Finder or Explorer.
 2. Select files to inspect metadata differences or enter new values in the preview pane.
 3. Copy metadata to matched exports or apply a saved preset. ExifTool keeps backups beside modified files.
 

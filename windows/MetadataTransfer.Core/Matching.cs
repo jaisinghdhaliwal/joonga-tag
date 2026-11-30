@@ -28,19 +28,32 @@ public static class Matching
         return full;
     }
     private static string Key(string path) => Kind(path) + ":" + Path.GetFileNameWithoutExtension(path);
-    public static Match[] Compare(IEnumerable<string> originals, IEnumerable<string> exports)
+    public static Match[] Compare(IEnumerable<string> originals, IEnumerable<string> exports, string? sourceRoot = null, string? exportRoot = null)
     {
         var sources = originals.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
         var paths = new HashSet<string>(sources.Select(CanonicalPath), StringComparer.OrdinalIgnoreCase);
         var index = sources.GroupBy(Key, StringComparer.OrdinalIgnoreCase).ToDictionary(g => g.Key, g => g.ToArray(), StringComparer.OrdinalIgnoreCase);
+        var folders = new Dictionary<string, Dictionary<string, string[]>>(StringComparer.OrdinalIgnoreCase);
+        if (sourceRoot is not null && exportRoot is not null)
+        {
+            foreach (var (key, candidates) in index.Where(entry => entry.Value.Length > 1))
+                folders[key] = candidates.GroupBy(path => Path.GetRelativePath(sourceRoot, Path.GetDirectoryName(Path.GetFullPath(path))!),
+                    StringComparer.OrdinalIgnoreCase).ToDictionary(group => group.Key, group => group.ToArray(), StringComparer.OrdinalIgnoreCase);
+        }
         var matched = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var rows = new List<Match>();
         foreach (var export in exports.Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase))
         {
             if (paths.Contains(CanonicalPath(export))) { rows.Add(new(null, export, "Same file · skipped")); continue; }
             var key = Key(export);
+            if (!index.ContainsKey(key) && key.EndsWith("-HDR", StringComparison.OrdinalIgnoreCase)) key = key[..^4];
             index.TryGetValue(key, out var candidates);
-            if ((candidates is null || candidates.Length == 0) && key.EndsWith("-HDR", StringComparison.OrdinalIgnoreCase)) index.TryGetValue(key[..^4], out candidates);
+            if (exportRoot is not null && folders.TryGetValue(key, out var byFolder))
+            {
+                var parent = Path.GetRelativePath(exportRoot, Path.GetDirectoryName(Path.GetFullPath(export))!);
+                if (!Path.IsPathRooted(parent) && parent != ".." && !parent.StartsWith(".." + Path.DirectorySeparatorChar) &&
+                    byFolder.TryGetValue(parent, out var scoped) && scoped.Length == 1) candidates = scoped;
+            }
             var source = candidates?.Length == 1 ? candidates[0] : null;
             if (source is not null) matched.Add(source);
             rows.Add(new(source, export, source is not null ? "Matched" : candidates?.Length > 1 ? "Ambiguous · skipped" : "No match"));

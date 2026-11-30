@@ -102,11 +102,13 @@ final class Library: ObservableObject {
   }
   guard !regular.isEmpty else { return false }
   if originals {
+   let previous = source == nil ? sourceItems : files.compactMap(\.original) + unmatchedOriginals
+   sourceItems = Array(Set(previous + regular))
    source = nil
-   sourceItems = Array(Set(sourceItems + regular))
   } else {
+   let previous = destination == nil ? exportItems : files.map(\.exported)
+   exportItems = Array(Set(previous + regular))
    destination = nil
-   exportItems = Array(Set(exportItems + regular))
   }
   scan()
   return true
@@ -194,16 +196,8 @@ final class Library: ObservableObject {
   DispatchQueue.global(qos:.userInitiated).async {
    let sources = (source.map(self.list) ?? sourceItems).sorted { $0.path.localizedStandardCompare($1.path) == .orderedAscending }
    let exports = (destination.map(self.list) ?? exportItems).sorted { $0.path.localizedStandardCompare($1.path) == .orderedAscending }
-   let sourcePaths = Set(sources.map { $0.standardizedFileURL.resolvingSymlinksInPath().path })
-   var index=[String:[URL]]()
-   func key(_ url:URL)->String { (self.kind(url) ?? "")+":"+url.deletingPathExtension().lastPathComponent.lowercased() }
-   for url in sources { index[key(url),default:[]].append(url) }
-   let matches=exports.map { url -> Match in
-    if sourcePaths.contains(url.standardizedFileURL.resolvingSymlinksInPath().path) { return Match(id:url.path,original:nil,exported:url,status:"Same file") }
-    let k=key(url); var candidates=index[k] ?? []
-    if candidates.isEmpty && k.hasSuffix("-hdr") { candidates=index[String(k.dropLast(4))] ?? [] }
-    return Match(id:url.path,original:candidates.count == 1 ? candidates[0]:nil,exported:url,status:candidates.count == 1 ? "Matched" : candidates.isEmpty ? "No match":"Ambiguous")
-   }
+   let matches = TransferMatching.compare(sources: sources, exports: exports, sourceRoot: source,
+                                          exportRoot: destination, kind: self.kind)
    let paired = Set(matches.compactMap(\.original))
    DispatchQueue.main.async {
     guard self.scanVersion == version else { return }

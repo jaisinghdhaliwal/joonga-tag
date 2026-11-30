@@ -347,7 +347,7 @@ public sealed partial class MainWindow : Window
     }
     private void Compare()
     {
-        var selected=(active?.SelectedPaths??[]).ToHashSet(StringComparer.OrdinalIgnoreCase);matches=Matching.Compare(originalFiles,exportFiles);
+        var selected=(active?.SelectedPaths??[]).ToHashSet(StringComparer.OrdinalIgnoreCase);matches=Matching.Compare(originalFiles,exportFiles,originals.Folder,exports.Folder);
         selectionGuard=true;originals.SetRows(matches,originals.Folder,originalFiles.Length);exports.SetRows(matches,exports.Folder,exportFiles.Length);
         if (active is null || (active.Originals ? originalFiles.Length == 0 : exportFiles.Length == 0))
             active = exportFiles.Length > 0 ? exports : originals;
