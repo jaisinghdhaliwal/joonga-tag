@@ -155,15 +155,20 @@ public sealed partial class MainWindow
             if (header.Distinct(StringComparer.OrdinalIgnoreCase).Count() != header.Length)
                 throw new InvalidDataException("Each CSV column must have a unique name.");
             var inputRows = new Dictionary<string, List<string[]>>(StringComparer.OrdinalIgnoreCase);
+            int record = 1;
             while (!parser.EndOfData)
             {
                 token.ThrowIfCancellationRequested();
-                if (parser.ReadFields() is not { } row || row.Length != header.Length) continue;
+                if (parser.ReadFields() is not { } row) break;
+                record++;
+                if (row.Length != header.Length)
+                    throw new InvalidDataException($"CSV record {record} has {row.Length} fields. Expected {header.Length}.");
                 var path = InterchangeFormats.UnprotectCsv(row[pathIndex]);
                 if (!inputRows.TryGetValue(path, out var list)) inputRows[path] = list = [];
                 list.Add(row);
             }
             var columns = Enumerable.Range(0, header.Length).Where(index => InterchangeFormats.ValidCsvField(header[index])).ToArray();
+            if (columns.Length == 0) throw new InvalidDataException("The CSV has no supported metadata columns.");
             var changes = new Dictionary<string, Dictionary<string,string>>(StringComparer.OrdinalIgnoreCase);
             var rows = new List<BatchReviewRow>();
             var metadata = await tool.ReadMetadataBatchAsync(
@@ -191,7 +196,7 @@ public sealed partial class MainWindow
                     var value = InterchangeFormats.UnprotectCsv(row[index]);
                     var before = current.GetValueOrDefault(tag);
                     if (value.Length == 0 || value.StartsWith('[') || value.StartsWith('{') ||
-                        value.IndexOfAny(['\r', '\n', '\0']) >= 0 || before == value || before == row[index]) continue;
+                        value.IndexOfAny(['\r', '\n', '\0']) >= 0 || before == value) continue;
                     edits[tag] = value;
                     details.Add($"{tag}  {before ?? "Not set"} → {value}");
                 }

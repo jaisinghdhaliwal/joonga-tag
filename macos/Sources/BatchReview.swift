@@ -38,6 +38,8 @@ private struct BatchReviewView: View {
 
     var body: some View {
         let results = visible
+        let visibleReady = Set(results.filter(\.canStage).map(\.url))
+        let allVisibleIncluded = visibleReady.isSubset(of: included)
         let ready = rows.filter(\.canStage).count
         VStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 10) {
@@ -57,6 +59,18 @@ private struct BatchReviewView: View {
                     }
                 }
             }.padding(16)
+            if ready > 0 {
+                HStack {
+                    Text("\(results.count) of \(rows.count) files shown")
+                        .font(.caption).foregroundStyle(.secondary)
+                    Spacer()
+                    Button(allVisibleIncluded && !visibleReady.isEmpty ? "Exclude Shown" : "Include Shown") {
+                        if allVisibleIncluded { included.subtract(visibleReady) }
+                        else { included.formUnion(visibleReady) }
+                    }
+                    .controlSize(.small).disabled(visibleReady.isEmpty)
+                }.padding(.horizontal, 16).padding(.bottom, 10)
+            }
             Divider()
             HSplitView {
                 List(results, selection: $selected) { row in

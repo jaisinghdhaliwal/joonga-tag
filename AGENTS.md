@@ -241,6 +241,16 @@ platform. On Windows the parsing and matching code is in the core project.
 
 ### Current state (2026-11-30)
 
+- Both batch reviews support including or excluding every eligible visible file.
+  Filtering preserves hidden selections. The visible count follows the search
+  and status filters while the staging count covers the entire batch.
+- CSV import rejects field-count mismatches and headers without supported tags
+  before staging. Compare decoded cell values with existing tags so removing
+  a literal leading apostrophe from a formula-like value works.
+- Verified filtered exclusion with the native macOS review harness, universal
+  build and strict signature check, 59 core checks with bundled ExifTool, and
+  Windows x64 and ARM64 cross-builds. Windows interaction remains unverified.
+
 - Timestamp, GPX, CSV and adjacent sidecar reviews show searchable file lists
   and per-file details. Users can exclude individual files before staging.
   Tag comparisons use the same browser in read-only mode. Metadata reads run

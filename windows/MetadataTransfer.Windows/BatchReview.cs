@@ -1,10 +1,11 @@
+using System.ComponentModel;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Data;
 
 namespace MetadataTransfer.Windows;
 
-internal sealed class BatchReviewRow(string path, string[] details, bool canStage = false)
+internal sealed class BatchReviewRow(string path, string[] details, bool canStage = false) : INotifyPropertyChanged
 {
     public string Path { get; } = path;
     public string Name => System.IO.Path.GetFileName(Path);
@@ -12,7 +13,7 @@ internal sealed class BatchReviewRow(string path, string[] details, bool canStag
     public string[] Details { get; } = details;
     public bool CanStage { get; } = canStage;
     public string CheckLabel => "Include " + Name;
-    public event Action? InclusionChanged;
+    public event PropertyChangedEventHandler? PropertyChanged;
 
     private bool included = canStage;
     public bool Included
@@ -22,7 +23,7 @@ internal sealed class BatchReviewRow(string path, string[] details, bool canStag
         {
             if (!CanStage || included == value) return;
             included = value;
-            InclusionChanged?.Invoke();
+            PropertyChanged?.Invoke(this, new(nameof(Included)));
         }
     }
 }
@@ -51,6 +52,16 @@ public sealed partial class MainWindow
         header.Children.Add(UI.Muted("Filter files or values"));
         controls.Children.Add(search);
         header.Children.Add(controls);
+        BatchReviewRow[] shown = [];
+        bool bulkEditing = false;
+        var bulk = new Button { Padding = new Thickness(12, 6, 12, 6), MinHeight = 32 };
+        var scope = new DockPanel { Margin = new Thickness(0, 0, 0, 10),
+            Visibility = ready > 0 ? Visibility.Visible : Visibility.Collapsed };
+        DockPanel.SetDock(bulk, Dock.Right);
+        scope.Children.Add(bulk);
+        var shownCount = UI.Muted("");
+        scope.Children.Add(shownCount);
+        header.Children.Add(scope);
         DockPanel.SetDock(header, Dock.Top);
         content.Children.Add(header);
 
@@ -110,12 +121,20 @@ public sealed partial class MainWindow
                 (filter.SelectedIndex == 0 || row.CanStage == (filter.SelectedIndex == 1)) &&
                 (term.Length == 0 || row.Path.Contains(term, StringComparison.CurrentCultureIgnoreCase) ||
                     row.Details.Any(value => value.Contains(term, StringComparison.CurrentCultureIgnoreCase)))).ToArray();
+            shown = matching;
             list.ItemsSource = matching;
             list.SelectedItem = matching.Contains(previous) ? previous : matching.FirstOrDefault();
             UpdateDetails();
+            UpdateCount();
         }
         void UpdateCount()
         {
+            var anyReady = shown.Any(row => row.CanStage);
+            bulk.IsEnabled = anyReady;
+            bulk.Content = anyReady && shown.All(row => !row.CanStage || row.Included) ? "Exclude shown" : "Include shown";
+            bulk.ToolTip = bulk.Content;
+            System.Windows.Automation.AutomationProperties.SetName(bulk, (string)bulk.Content);
+            shownCount.Text = $"{shown.Length} of {rows.Count} files shown";
             var included = rows.Count(row => row.Included);
             count.Text = ready > 0 ? $"{included} to stage · {rows.Count - ready} skipped" : $"{rows.Count} files";
             accept.IsEnabled = ready == 0 || included > 0;
@@ -123,11 +142,23 @@ public sealed partial class MainWindow
         list.SelectionChanged += (_, _) => UpdateDetails();
         search.TextChanged += (_, _) => UpdateFilter();
         filter.SelectionChanged += (_, _) => UpdateFilter();
-        foreach (var row in rows) row.InclusionChanged += UpdateCount;
+        void OnInclusionChanged(object? sender, PropertyChangedEventArgs e)
+        {
+            if (!bulkEditing) UpdateCount();
+        }
+        void ToggleShown()
+        {
+            var include = shown.Any(row => row.CanStage && !row.Included);
+            bulkEditing = true;
+            foreach (var row in shown) row.Included = include;
+            bulkEditing = false;
+            UpdateCount();
+        }
+        bulk.Click += (_, _) => ToggleShown();
+        foreach (var row in rows) row.PropertyChanged += OnInclusionChanged;
         UpdateFilter();
-        UpdateCount();
         var confirmed = dialog.ShowDialog() == true;
-        foreach (var row in rows) row.InclusionChanged -= UpdateCount;
+        foreach (var row in rows) row.PropertyChanged -= OnInclusionChanged;
         return confirmed ? rows.Where(row => row.Included).Select(row => row.Path).ToHashSet(StringComparer.OrdinalIgnoreCase)
             : new(StringComparer.OrdinalIgnoreCase);
     }

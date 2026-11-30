@@ -102,7 +102,13 @@ extension Library {
                 DispatchQueue.main.async { self.busy = false; self.message = "Choose a UTF-8 CSV with a SourceFile column." }
                 return
             }
-            let inputRows = Dictionary(grouping: document.dropFirst().filter { $0.count == header.count }) {
+            let records = document.dropFirst().filter { $0 != [""] }
+            if let invalid = records.firstIndex(where: { $0.count != header.count }) {
+                let message = "CSV record \(invalid + 2) has \(records[invalid].count) fields. Expected \(header.count)."
+                DispatchQueue.main.async { self.busy = false; self.message = message }
+                return
+            }
+            let inputRows = Dictionary(grouping: records) {
                 InterchangeFormats.unprotectCSV($0[pathIndex])
             }
             guard Set(header.map { $0.lowercased() }).count == header.count else {
@@ -110,6 +116,10 @@ extension Library {
                 return
             }
             let columns = header.indices.filter { InterchangeFormats.csvTag(header[$0]) }
+            guard !columns.isEmpty else {
+                DispatchQueue.main.async { self.busy = false; self.message = "The CSV has no supported metadata columns." }
+                return
+            }
             let metadata = self.readReviewBatch(urls.filter { inputRows[$0.path]?.count == 1 })
             let changes = urls.map { url -> (URL, [String: String], [String]) in
                 guard let rows = inputRows[url.path], rows.count == 1, let row = rows.first else {
@@ -124,7 +134,7 @@ extension Library {
                     let tag = header[index]
                     let before = current[tag].map { String(describing: $0) }
                     guard !value.isEmpty, value.rangeOfCharacter(from: .newlines) == nil, !value.contains("\0"),
-                          !value.hasPrefix("["), !value.hasPrefix("{"), before != value, before != row[index] else { continue }
+                          !value.hasPrefix("["), !value.hasPrefix("{"), before != value else { continue }
                     values[tag] = value
                     details.append("\(tag)  \(before ?? "Not set") → \(value)")
                 }
