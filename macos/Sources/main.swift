@@ -255,14 +255,14 @@ final class Library: ObservableObject {
         let rows = (try? JSONSerialization.jsonObject(with: data)) as? [[String:Any]] else { return [:] }
   return rows.first ?? [:]
  }
- func readBatch(_ urls:[URL])->[String:[String:Any]] {
+ func readBatch(_ urls:[URL], fields: [String] = [])->[String:[String:Any]] {
   guard !urls.isEmpty else { return [:] }
-  if let data = runJSON(["-j","-G1","-s","-q","-q","-c","%+.7f"] + urls.map(\.path)),
+  if let data = runJSON(["-j","-G1","-s","-q","-q","-c","%+.7f"] + fields.map { "-" + $0 } + urls.map(\.path)),
      let rows = (try? JSONSerialization.jsonObject(with: data)) as? [[String:Any]] {
    var result = [String:[String:Any]]()
    result.reserveCapacity(rows.count * 2)
    for row in rows {
-    if let source = row["SourceFile"] as? String {
+    if let source = row["SourceFile"] as? String, row["Error"] == nil, row["ExifTool:Error"] == nil {
      result[source] = row
      let normalized = URL(fileURLWithPath: source).standardizedFileURL.resolvingSymlinksInPath().path
      result[normalized] = row
@@ -273,13 +273,21 @@ final class Library: ObservableObject {
   guard urls.count > 1 else { return [:] }
   var fallback = [String:[String:Any]]()
   for url in urls {
-   let tags = read(url)
+   let tags = readBatch([url], fields: fields)[url.path] ?? [:]
    if !tags.isEmpty {
     fallback[url.path] = tags
     fallback[url.standardizedFileURL.resolvingSymlinksInPath().path] = tags
    }
   }
   return fallback
+ }
+ func readReviewBatch(_ urls: [URL], fields: [String] = []) -> [String: [String: Any]] {
+  var rows = [String: [String: Any]]()
+  for start in stride(from: 0, to: urls.count, by: 60) {
+   let batch = Array(urls[start..<min(start + 60, urls.count)])
+   rows.merge(readBatch(batch, fields: fields)) { _, latest in latest }
+  }
+  return rows
  }
  func inspect() {
   inspectionVersion += 1
@@ -634,7 +642,8 @@ struct Inspector: View {
        }
        Divider().opacity(0.45)
        if canCompare && !library.editing {
-        Picker("Metadata",selection:$library.changesOnly) { Text("Differences").tag(true); Text("All Metadata").tag(false) }.pickerStyle(.segmented).labelsHidden()
+        AccentSegments(label: "Metadata comparison", options: [(true, "Differences"), (false, "All Metadata")],
+                       selection: $library.changesOnly)
        }
        HStack(spacing: 8) {
         HStack(spacing:6) {
@@ -671,10 +680,10 @@ struct Inspector: View {
                              symbol: "mappin.circle").font(.caption)
         }
         Text("Blank values remove a tag when saved.").font(.caption).foregroundStyle(.secondary)
-        if library.mode == .transfer && library.selectedTargets.count < 2 { Picker("Edit file", selection: $library.editOriginal) {
-         Text("Export").tag(false)
-         Text("Original").tag(true)
-        }.pickerStyle(.segmented).disabled(library.selected?.original == nil || library.busy) }
+        if library.mode == .transfer && library.selectedTargets.count < 2 {
+         AccentSegments(label: "Edit file", options: [(false, "Export"), (true, "Original")], selection: $library.editOriginal)
+          .disabled(library.selected?.original == nil || library.busy)
+        }
         Text(library.editingTargets.count > 1 ? "Changes apply to all \(library.editingTargets.count) selected files" : library.editingTargets.first?.path ?? "Select a file").font(.caption2).foregroundStyle(.secondary).textSelection(.enabled)
         HStack {
          Button("Revert") { for url in library.editingTargets { library.drafts[url.path]=nil; library.locationDrafts[url.path]=nil; library.workflowDrafts[url.path]=nil } }
@@ -837,6 +846,15 @@ struct Workspace:View {
    .sheet(isPresented: $library.showWorkflows) { WorkflowView(library:library) }.sheet(isPresented:Binding(get:{library.report != nil && !library.showWorkflows && !library.showSettings && !library.showPhotosImport},set:{if !$0{library.report=nil}})) { OperationResults(library:library) }
  }
 }
+private struct WorkspaceSwitcher: View {
+ @ObservedObject var library: Library
+ var body: some View {
+  AccentSegments(label: "Workspace mode", options: WorkspaceMode.allCases.map { ($0, $0.rawValue) },
+                 selection: $library.mode)
+   .fixedSize()
+   .disabled(library.busy)
+ }
+}
 final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSToolbarDelegate, NSToolbarItemValidation, NSMenuItemValidation, NSMenuDelegate {
  #if VISUAL_REVIEW
  let library=Library(workflowFile:FileManager.default.temporaryDirectory.appendingPathComponent("MetadataTransfer-Review-" + UUID().uuidString + "/Workflows.json"))
@@ -851,7 +869,6 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSToolbarDel
  private var workflowCommandCount = 0
  private var workspaceClosed = false
  private var uninstalling = false
- private weak var workspaceControl: NSSegmentedControl?
  var window:NSWindow!
  func applicationShouldTerminateAfterLastWindowClosed(_ sender:NSApplication)->Bool { true }
  func windowShouldClose(_ sender: NSWindow) -> Bool {
@@ -931,16 +948,9 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSToolbarDel
   if id.rawValue == "workspace" {
    let item = NSToolbarItem(itemIdentifier: id)
    item.label = "Workspace"
-   let control = NSSegmentedControl(labels: WorkspaceMode.allCases.map(\.rawValue), trackingMode: .selectOne,
-                                    target: self, action: #selector(changeWorkspace(_:)))
-   control.segmentStyle = .rounded
-   control.setAccessibilityLabel("Workspace mode")
-   control.selectedSegment = WorkspaceMode.allCases.firstIndex(of: library.mode) ?? 0
-   item.view = control
+   item.view = NSHostingView(rootView: WorkspaceSwitcher(library: library).modifier(MacAccentModifier()))
    item.visibilityPriority = .user
-   workspaceControl = control
    library.onModeChanged = { [weak self] mode in
-    self?.workspaceControl?.selectedSegment = WorkspaceMode.allCases.firstIndex(of: mode) ?? 0
     self?.updateWorkspaceTools(mode)
    }
    return item
@@ -1048,14 +1058,6 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSToolbarDel
  @objc private func settings() {
   guard window?.attachedSheet == nil, !library.busy else { return }
   library.showSettings = true
- }
- @objc private func changeWorkspace(_ control: NSSegmentedControl) {
-  let index = control.selectedSegment
-  guard !library.busy, WorkspaceMode.allCases.indices.contains(index) else {
-   control.selectedSegment = WorkspaceMode.allCases.firstIndex(of: library.mode) ?? 0
-   return
-  }
-  library.mode = WorkspaceMode.allCases[index]
  }
  @objc private func selectWorkspaceFromMenu(_ sender: NSMenuItem) {
   guard !library.busy, WorkspaceMode.allCases.indices.contains(sender.tag) else { return }

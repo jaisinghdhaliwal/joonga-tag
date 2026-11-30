@@ -103,7 +103,7 @@ public sealed partial class MainWindow
             var counts = targets.GroupBy(path => Path.ChangeExtension(path, null), StringComparer.OrdinalIgnoreCase)
                 .ToDictionary(group => group.Key, group => group.Count(), StringComparer.OrdinalIgnoreCase);
             var changes = new Dictionary<string,string[]>(StringComparer.OrdinalIgnoreCase);
-            var rows = new List<(string Path, IEnumerable<string> Details)>();
+            var rows = new List<BatchReviewRow>();
             foreach (var path in targets)
             {
                 var candidate = path + ".xmp";
@@ -111,21 +111,31 @@ public sealed partial class MainWindow
                     candidate = counts[Path.ChangeExtension(path, null)] == 1 ? Path.ChangeExtension(path, ".xmp") : "";
                 if (!File.Exists(candidate))
                 {
-                    rows.Add((path, ["No unambiguous sidecar."]));
+                    rows.Add(new(path, ["No unambiguous sidecar."]));
                     continue;
                 }
-                var operations = await tool.ReadXmpOperationsAsync(candidate, token);
+                string[] operations;
+                try { operations = await tool.ReadXmpOperationsAsync(candidate, token); }
+                catch (Exception error) when (error is IOException or JsonException)
+                {
+                    rows.Add(new(path, [$"Could not read {Path.GetFileName(candidate)}."]));
+                    continue;
+                }
                 if (operations.Length > 0) changes.Add(path, operations);
-                rows.Add((path, [operations.Length > 0 ? Path.GetFileName(candidate) : $"No supported tags in {Path.GetFileName(candidate)}."]));
+                rows.Add(new(path, operations.Length > 0 ? [Path.GetFileName(candidate), ..operations] :
+                    [$"No supported tags in {Path.GetFileName(candidate)}."], operations.Length > 0));
             }
             token.ThrowIfCancellationRequested();
-            if (!ReviewBatch("Review sidecar matches", rows, changes.Count > 0)) return;
+            status.Text = "";
+            var selected = ReviewBatch("Review sidecar matches", rows);
+            if (selected.Count == 0) return;
             foreach (var (path, operations) in changes)
             {
+                if (!selected.Contains(path)) continue;
                 if (!workflowDrafts.TryGetValue(path, out var draft)) workflowDrafts[path] = draft = [];
                 draft.AddRange(operations);
             }
-            status.Text = $"Staged matching sidecars for {changes.Count} files.";
+            status.Text = $"Staged matching sidecars for {selected.Count} files.";
             UpdatePending();
         }, "Finding XMP sidecars…");
     }
@@ -142,6 +152,8 @@ public sealed partial class MainWindow
             var header = parser.ReadFields() ?? [];
             var pathIndex = Array.IndexOf(header, "SourceFile");
             if (pathIndex < 0) throw new InvalidDataException("Choose a CSV with a SourceFile column.");
+            if (header.Distinct(StringComparer.OrdinalIgnoreCase).Count() != header.Length)
+                throw new InvalidDataException("Each CSV column must have a unique name.");
             var inputRows = new Dictionary<string, List<string[]>>(StringComparer.OrdinalIgnoreCase);
             while (!parser.EndOfData)
             {
@@ -153,15 +165,21 @@ public sealed partial class MainWindow
             }
             var columns = Enumerable.Range(0, header.Length).Where(index => InterchangeFormats.ValidCsvField(header[index])).ToArray();
             var changes = new Dictionary<string, Dictionary<string,string>>(StringComparer.OrdinalIgnoreCase);
-            var rows = new List<(string Path, IEnumerable<string> Details)>();
+            var rows = new List<BatchReviewRow>();
+            var metadata = await tool.ReadMetadataBatchAsync(
+                targets.Where(path => inputRows.TryGetValue(path, out var matches) && matches.Count == 1), token);
             foreach (var path in targets)
             {
                 if (!inputRows.TryGetValue(path, out var matches) || matches.Count != 1)
                 {
-                    rows.Add((path, [matches is null ? "No matching SourceFile." : "Duplicate SourceFile rows."]));
+                    rows.Add(new(path, [matches is null ? "No matching SourceFile." : "Duplicate SourceFile rows."]));
                     continue;
                 }
-                var current = await tool.ReadAsync(path, token);
+                if (!metadata.TryGetValue(path, out var current))
+                {
+                    rows.Add(new(path, ["Could not read metadata."]));
+                    continue;
+                }
                 if (drafts.TryGetValue(path, out var previous))
                     foreach (var (tag, value) in previous) current[tag] = value;
                 var row = matches[0];
@@ -178,16 +196,19 @@ public sealed partial class MainWindow
                     details.Add($"{tag}  {before ?? "Not set"} → {value}");
                 }
                 if (edits.Count > 0) changes.Add(path, edits);
-                rows.Add((path, details.Count == 0 ? ["No supported changes."] : details));
+                rows.Add(new(path, details.Count == 0 ? ["No supported changes."] : details.ToArray(), edits.Count > 0));
             }
             token.ThrowIfCancellationRequested();
-            if (!ReviewBatch("Review CSV changes", rows, changes.Count > 0)) return;
+            status.Text = "";
+            var selected = ReviewBatch("Review CSV changes", rows);
+            if (selected.Count == 0) return;
             foreach (var (path, edits) in changes)
             {
+                if (!selected.Contains(path)) continue;
                 if (!drafts.TryGetValue(path, out var draft)) drafts[path] = draft = [];
                 foreach (var (tag, value) in edits) draft[tag] = value;
             }
-            status.Text = $"Staged CSV changes for {changes.Count} files.";
+            status.Text = $"Staged CSV changes for {selected.Count} files.";
             UpdatePending();
         }, "Reading metadata CSV…");
     }
@@ -208,19 +229,17 @@ public sealed partial class MainWindow
         if (picker.ShowDialog(this) != true) return;
         await RunOperation(async token =>
         {
-            var rows = new List<Dictionary<string,string>>();
-            foreach (var path in targets)
-            {
-                var tags = await tool.ReadAsync(path, token);
-                tags.Remove("SourceFile");
-                rows.Add(tags);
-            }
+            var metadata = await tool.ReadMetadataBatchAsync(targets, token);
+            if (metadata.Count == 0) throw new InvalidDataException("No metadata could be read.");
+            var readable = targets.Where(metadata.ContainsKey).ToArray();
+            var rows = readable.Select(path => metadata[path]).ToArray();
+            foreach (var row in rows) row.Remove("SourceFile");
             var keys = rows.SelectMany(row => row.Keys).Distinct().Order(StringComparer.Ordinal).ToArray();
             var lines = new[] { string.Join(",", new[]{"SourceFile"}.Concat(keys).Select(CsvCell)) }
-                .Concat(rows.Select((row, index) => string.Join(",", new[]{targets[index]}.Concat(keys.Select(key => row.GetValueOrDefault(key) ?? "")).Select(CsvCell))));
+                .Concat(rows.Select((row, index) => string.Join(",", new[]{readable[index]}.Concat(keys.Select(key => row.GetValueOrDefault(key) ?? "")).Select(CsvCell))));
             token.ThrowIfCancellationRequested();
             File.WriteAllText(picker.FileName, string.Join("\r\n", lines), new System.Text.UTF8Encoding(true));
-            status.Text = $"Exported metadata for {rows.Count} files.";
+            status.Text = $"Exported metadata for {rows.Length} of {targets.Length} files.";
         }, "Exporting metadata…");
     }
 

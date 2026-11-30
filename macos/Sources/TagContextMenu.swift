@@ -66,11 +66,12 @@ extension Library {
         busy = true
         message = "Reading \(tag)…"
         DispatchQueue.global(qos: .userInitiated).async {
+            let metadata = self.readReviewBatch(targets.filter { pending[$0.path]?[tag] == nil })
             let rows = targets.map { url -> (URL, [String]) in
                 if let draft = pending[url.path]?[tag] {
                     return (url, [draft.isEmpty ? "Pending removal" : draft + " (pending)"])
                 }
-                let tags = self.read(url)
+                guard let tags = metadata[url.path] else { return (url, ["Could not read metadata."]) }
                 let value = tags[tag] ?? (cameraTagName(tag).flatMap { name in
                     tags.keys.sorted().first(where: { cameraTagName($0) == name }).flatMap { tags[$0] }
                 })
@@ -79,7 +80,8 @@ extension Library {
             DispatchQueue.main.async {
                 self.busy = false
                 self.message = ""
-                _ = self.reviewBatch("Compare \(tag)", rows: rows, canStage: false, detail: "Values for the selected files.")
+                _ = self.reviewBatch("Compare \(tag)", rows: rows.map { BatchReviewRow(url: $0.0, details: $0.1) },
+                                     detail: "Values for the selected files.")
             }
         }
     }

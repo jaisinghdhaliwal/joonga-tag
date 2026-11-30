@@ -17,8 +17,9 @@ stage tags from an adjacent or chosen sidecar, export XMP sidecars, or import
 and export a metadata CSV. CSV import matches selected paths in `SourceFile`
 and leaves blank cells alone. Use **Save Changes** to write staged edits.
 
-The same menu includes **Adjust Timestamps** and **Match GPX Track**. Review
-each file’s proposed dates or coordinates before staging the batch.
+The same menu includes **Adjust Timestamps** and **Match GPX Track**. Search
+the review by file or value, inspect skipped files, and uncheck any file
+you want to leave out before staging the batch.
 It also stages JPEG or PNG cover artwork for MP4, MOV and M4V files.
 Right-click a tag in the inspector to copy, compare, paste or pin it.
 On macOS, **File → Import from Photos** copies selected media into a folder

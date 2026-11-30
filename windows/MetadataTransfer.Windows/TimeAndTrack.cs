@@ -14,10 +14,15 @@ public sealed partial class MainWindow
         await RunOperation(async token =>
         {
             var changes = new Dictionary<string, Dictionary<string,string>>(StringComparer.OrdinalIgnoreCase);
-            var rows = new List<(string Path, IEnumerable<string> Details)>();
+            var rows = new List<BatchReviewRow>();
+            var metadata = await tool.ReadMetadataBatchAsync(paths, token, CaptureTimestamp.Fields.Concat(CaptureTimestamp.ExifOffsets.Values));
             foreach (var path in paths)
             {
-                var tags = await tool.ReadAsync(path, token);
+                if (!metadata.TryGetValue(path, out var tags))
+                {
+                    rows.Add(new(path, ["Could not read metadata."]));
+                    continue;
+                }
                 if (drafts.TryGetValue(path, out var pending))
                     foreach (var (tag, value) in pending) tags[tag] = value;
                 var edits = new Dictionary<string,string>();
@@ -32,26 +37,29 @@ public sealed partial class MainWindow
                     if (updated != raw)
                     {
                         edits[field] = updated;
-                        summary.Add($"{field}  {raw} → {updated}");
+                        summary.Add($"{field}\r\n{raw} → {updated}");
                     }
                     if (options.Zone is { } zone && CaptureTimestamp.ExifOffsets.TryGetValue(field, out var offset)
                         && tags.GetValueOrDefault(offset) != zone)
                     {
                         edits[offset] = zone;
-                        summary.Add($"{offset}  {tags.GetValueOrDefault(offset) ?? "Not set"} → {zone}");
+                        summary.Add($"{offset}\r\n{tags.GetValueOrDefault(offset) ?? "Not set"} → {zone}");
                     }
                 }
                 if (edits.Count > 0) changes.Add(path, edits);
-                rows.Add((path, summary.Count > 0 ? summary : ["No supported timestamp changes."]));
+                rows.Add(new(path, summary.Count > 0 ? summary.ToArray() : ["No supported timestamp changes."], edits.Count > 0));
             }
             token.ThrowIfCancellationRequested();
-            if (!ReviewBatch("Review timestamp changes", rows, changes.Count > 0)) return;
+            status.Text = "";
+            var selected = ReviewBatch("Review timestamp changes", rows);
+            if (selected.Count == 0) return;
             foreach (var (path, edits) in changes)
             {
+                if (!selected.Contains(path)) continue;
                 if (!drafts.TryGetValue(path, out var draft)) drafts[path] = draft = [];
                 foreach (var (tag, value) in edits) draft[tag] = value;
             }
-            status.Text = $"Staged timestamp changes for {changes.Count} of {paths.Length} files.";
+            status.Text = $"Staged timestamp changes for {selected.Count} of {paths.Length} files.";
             UpdatePending();
         }, "Reading timestamps…");
     }
@@ -66,10 +74,15 @@ public sealed partial class MainWindow
         {
             var track = await Task.Run(() => new GpxTrack(picker.FileName), token);
             var changes = new List<GeoPoint>();
-            var rows = new List<(string Path, IEnumerable<string> Details)>();
+            var rows = new List<BatchReviewRow>();
+            var metadata = await tool.ReadMetadataBatchAsync(paths, token, CaptureTimestamp.TrackFields);
             foreach (var path in paths)
             {
-                var tags = await tool.ReadAsync(path, token);
+                if (!metadata.TryGetValue(path, out var tags))
+                {
+                    rows.Add(new(path, ["Could not read metadata."]));
+                    continue;
+                }
                 if (drafts.TryGetValue(path, out var pending))
                     foreach (var (tag, value) in pending) tags[tag] = value;
                 var time = CaptureTimestamp.Instant(tags, offset, options.Seconds);
@@ -77,12 +90,15 @@ public sealed partial class MainWindow
                 if (point is not null) changes.Add(point);
                 var detail = point is not null ? FormattableString.Invariant($"{point.Latitude:F7}, {point.Longitude:F7}") :
                     time is null ? "No usable capture timestamp." : "No track point near capture time.";
-                rows.Add((path, [detail]));
+                rows.Add(new(path, [detail], point is not null));
             }
             token.ThrowIfCancellationRequested();
-            if (!ReviewBatch("Review GPX matches", rows, changes.Count > 0)) return;
-            foreach (var point in changes) locationDrafts[point.Path] = point;
-            status.Text = $"Staged locations for {changes.Count} of {paths.Length} files.";
+            status.Text = "";
+            var selected = ReviewBatch("Review GPX matches", rows);
+            if (selected.Count == 0) return;
+            foreach (var point in changes)
+                if (selected.Contains(point.Path)) locationDrafts[point.Path] = point;
+            status.Text = $"Staged locations for {selected.Count} of {paths.Length} files.";
             UpdatePending();
         }, "Matching capture times to GPX…");
     }
@@ -130,33 +146,4 @@ public sealed partial class MainWindow
         return result;
     }
 
-    private bool ReviewBatch(string title, IEnumerable<(string Path, IEnumerable<string> Details)> rows, bool canStage)
-    {
-        var dialog = UI.Window(title, 740, 440, this);
-        var content = new DockPanel { Margin = new Thickness(24) };
-        var heading = UI.Text(title, 20, true);
-        DockPanel.SetDock(heading, Dock.Top);
-        content.Children.Add(heading);
-        var info = UI.Text("Staged edits are written when you choose Save Changes.");
-        info.Margin = new Thickness(0, 4, 0, 12);
-        DockPanel.SetDock(info, Dock.Top);
-        content.Children.Add(info);
-        var accept = UI.Button(canStage ? "Stage changes" : "Done", () => dialog.DialogResult = true);
-        accept.SetResourceReference(StyleProperty, "JoongaAccentButtonStyle");
-        var actions = UI.Horizontal(accept);
-        if (canStage)
-        {
-            var cancel = UI.Button("Cancel", () => dialog.DialogResult = false);
-            cancel.IsCancel = true;
-            actions.Children.Add(cancel);
-        }
-        DockPanel.SetDock(actions, Dock.Bottom);
-        content.Children.Add(actions);
-        var report = UI.Input("Review changes", string.Join("\r\n\r\n", rows.Select(row =>
-            string.Join("\r\n", new[] { row.Path }.Concat(row.Details.Select(detail => "  " + detail))))), true);
-        report.IsReadOnly = true;
-        content.Children.Add(report);
-        dialog.Content = content;
-        return dialog.ShowDialog() == true && canStage;
-    }
 }

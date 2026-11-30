@@ -11,6 +11,9 @@ try
     Check(CaptureTimestamp.Instant(new Dictionary<string,string>
         { ["ExifIFD:DateTimeOriginal"]="2026:07:19 12:10:00", ["ExifIFD:OffsetTimeOriginal"]="+02:00" }, 0, -600)
         == new DateTime(2026,7,19,10,0,0), "GPX matching uses the camera offset and clock correction");
+    Check(CaptureTimestamp.Instant(new Dictionary<string,string>
+        { ["ExifIFD:DateTimeOriginal"]="2026:07:19 12:10:00", ["ExifIFD:SubSecTimeOriginal"]="025" }, 0, 0)
+        == new DateTime(2026,7,19,12,10,0,25), "GPX matching uses EXIF subseconds with leading zeroes");
     var gpxPath = Path.Combine(root, "track.gpx");
     File.WriteAllText(gpxPath, """<gpx xmlns="http://www.topografix.com/GPX/1/1"><trk><trkseg><trkpt lat="50" lon="179"><time>2026-07-19T10:00:00Z</time></trkpt><trkpt lat="52" lon="-179"><time>2026-07-19T10:02:00Z</time></trkpt><trkpt lat="54" lon="-178"><time>2026-07-19T10:20:00Z</time></trkpt></trkseg></trk></gpx>""");
     var track = new GpxTrack(gpxPath);
@@ -119,6 +122,12 @@ try
         Check(batch.Count==3&&batch[jpeg].Location is {Latitude:0,Longitude:0}&&
             batch[video].Location is {Latitude:0,Longitude:0}&&batch[noGps].Location is null&&
             batch[jpeg].Tags.Values.Contains("Workspace draft"),"batch returns usable JPEG, MP4 and untagged rows despite a missing file");
+        var requests = Enumerable.Range(0, 60).Select(i => Path.Combine(root, $"missing-{i}.jpg")).Append(jpeg).Append(video);
+        var review = await exif.ReadMetadataBatchAsync(requests, CancellationToken.None, ["XMP-dc:Title"]);
+        Check(review.Count == 2 && review[jpeg].GetValueOrDefault("XMP-dc:Title") == "Title" &&
+            review[video].GetValueOrDefault("XMP-dc:Title") == title &&
+            review.Values.All(tags => !tags.ContainsKey("File:FileSize")),
+            "selective review reads continue after an entirely missing chunk");
     }
     else Console.WriteLine("SKIP ExifTool integration: pass the executable path to enable it.");
     Console.WriteLine($"{passed} checks passed.");

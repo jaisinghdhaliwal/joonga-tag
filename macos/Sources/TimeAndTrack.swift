@@ -8,6 +8,11 @@ struct CaptureTimestamp {
         "IFD0:ModifyDate", "QuickTime:ModifyDate", "XMP-xmp:ModifyDate"
     ]
     static let captureFields = Array(fields.prefix(7))
+    private static let subseconds = [
+        "ExifIFD:DateTimeOriginal": "ExifIFD:SubSecTimeOriginal",
+        "ExifIFD:CreateDate": "ExifIFD:SubSecTimeDigitized"
+    ]
+    static var trackFields: [String] { captureFields + Array(subseconds.values) }
     private static let syntax = try! NSRegularExpression(pattern: #"\A(\d{4}:\d{2}:\d{2} \d{2}:\d{2}:\d{2})(\.\d+)?(Z|[+-]\d{2}:\d{2})?\z"#)
     let wallClock: Date
     let fraction: String
@@ -29,10 +34,10 @@ struct CaptureTimestamp {
         Self.formatter().string(from: wallClock.addingTimeInterval(Double(seconds))) + fraction + (replacement ?? zone)
     }
 
-    func instant(defaultZone: Int, correction: Int) -> Date? {
+    func instant(defaultZone: Int, correction: Int, exifFraction: Double = 0) -> Date? {
         let offset = zone.isEmpty ? defaultZone : Self.offset(zone)
         guard let offset else { return nil }
-        return wallClock.addingTimeInterval(Double(correction - offset * 60) + (Double(fraction) ?? 0))
+        return wallClock.addingTimeInterval(Double(correction - offset * 60) + (Double(fraction) ?? exifFraction))
     }
 
     static func offset(_ value: String) -> Int? {
@@ -61,7 +66,9 @@ struct CaptureTimestamp {
                 let key = field.hasSuffix("DateTimeOriginal") ? "OffsetTimeOriginal" : "OffsetTimeDigitized"
                 if let rawZone = tags["ExifIFD:" + key] as? String, let offset = offset(rawZone) { zone = offset }
             }
-            if let instant = stamp.instant(defaultZone: zone, correction: correction) { return instant }
+            let subsecond = subseconds[field].flatMap { tags[$0] }.map { String(describing: $0) } ?? ""
+            let fraction = subsecond.utf8.allSatisfy { (48...57).contains($0) } ? Double("." + subsecond) ?? 0 : 0
+            if let instant = stamp.instant(defaultZone: zone, correction: correction, exifFraction: fraction) { return instant }
         }
         return nil
     }
@@ -162,8 +169,10 @@ extension Library {
         busy = true
         message = "Reading timestamps…"
         DispatchQueue.global(qos: .userInitiated).async {
+            let metadata = self.readReviewBatch(urls, fields: CaptureTimestamp.fields + Array(Self.exifOffsetTags.values))
             let rows = urls.map { url -> (URL, [String: String], [String]) in
-                let tags = self.read(url).merging(existing[url.path] ?? [:]) { _, draft in draft }
+                guard let document = metadata[url.path] else { return (url, [:], ["Could not read metadata."]) }
+                let tags = document.merging(existing[url.path] ?? [:]) { _, draft in draft }
                 var edits = [String: String]()
                 var summary = [String]()
                 for field in CaptureTimestamp.fields {
@@ -171,11 +180,11 @@ extension Library {
                     let inlineZone = field.hasPrefix("XMP-") || field.hasPrefix("Keys:") ? zone : nil
                     let updated = stamp.shifted(by: correction, zone: inlineZone)
                     if updated != raw {
-                        summary.append("\(field)  \(raw) → \(updated)")
+                        summary.append("\(field)\n\(raw) → \(updated)")
                         edits[field] = updated
                     }
                     if let zone, let offset = Self.exifOffsetTags[field], tags[offset] as? String != zone {
-                        summary.append("\(offset)  \(tags[offset] as? String ?? "Not set") → \(zone)")
+                        summary.append("\(offset)\n\(tags[offset] as? String ?? "Not set") → \(zone)")
                         edits[offset] = zone
                     }
                 }
@@ -183,15 +192,18 @@ extension Library {
             }
             DispatchQueue.main.async {
                 self.busy = false
-                let count = rows.filter { !$0.1.isEmpty }.count
-                self.message = count == 0 ? "No timestamps to change." : ""
-                guard count > 0, self.reviewBatch("Review Timestamp Changes", rows: rows.map {
-                    ($0.0, $0.2.isEmpty ? ["No supported timestamp changes."] : $0.2)
-                }) else { return }
-                for (url, edits, _) in rows where !edits.isEmpty {
-                    self.drafts[url.path, default: [:]].merge(edits) { _, updated in updated }
+                self.message = ""
+                let selected = self.reviewBatch("Review Timestamp Changes", rows: rows.map { url, edits, details in
+                    BatchReviewRow(url: url, details: details.isEmpty ? ["No supported timestamp changes."] : details,
+                                   canStage: !edits.isEmpty)
+                })
+                guard !selected.isEmpty else { return }
+                var pending = self.drafts
+                for (url, edits, _) in rows where selected.contains(url) {
+                    pending[url.path, default: [:]].merge(edits) { _, updated in updated }
                 }
-                self.message = "Staged timestamp changes for \(count) of \(urls.count) files."
+                self.drafts = pending
+                self.message = "Staged timestamp changes for \(selected.count) of \(urls.count) files."
             }
         }
     }
@@ -215,8 +227,10 @@ extension Library {
                 DispatchQueue.main.async { self.busy = false; self.message = "Could not read timed GPX track points." }
                 return
             }
+            let metadata = self.readReviewBatch(urls, fields: CaptureTimestamp.trackFields + Array(Self.exifOffsetTags.values))
             let rows = urls.map { url -> (URL, MapCoordinate?, [String]) in
-                let tags = self.read(url).merging(existing[url.path] ?? [:]) { _, draft in draft }
+                guard let document = metadata[url.path] else { return (url, nil, ["Could not read metadata."]) }
+                let tags = document.merging(existing[url.path] ?? [:]) { _, draft in draft }
                 guard let time = CaptureTimestamp.instant(tags, defaultZone: offset, correction: correction) else {
                     return (url, nil, ["No usable capture timestamp."])
                 }
@@ -225,10 +239,15 @@ extension Library {
             }
             DispatchQueue.main.async {
                 self.busy = false
-                let count = rows.filter { $0.1 != nil }.count
-                guard self.reviewBatch("Review GPX Matches", rows: rows.map { ($0.0, $0.2) }, canStage: count > 0) else { return }
-                for (url, point, _) in rows { if let point { self.locationDrafts[url.path] = point } }
-                self.message = "Staged locations for \(count) of \(urls.count) files."
+                self.message = ""
+                let selected = self.reviewBatch("Review GPX Matches", rows: rows.map { url, point, details in
+                    BatchReviewRow(url: url, details: details, canStage: point != nil)
+                })
+                guard !selected.isEmpty else { return }
+                var pending = self.locationDrafts
+                for (url, point, _) in rows where selected.contains(url) { pending[url.path] = point }
+                self.locationDrafts = pending
+                self.message = "Staged locations for \(selected.count) of \(urls.count) files."
             }
         }
     }
@@ -262,26 +281,4 @@ extension Library {
         return nil
     }
 
-    func reviewBatch(_ title: String, rows: [(URL, [String])], canStage: Bool = true,
-                     detail: String = "Staged edits are written when you choose Save Changes.") -> Bool {
-        let alert = NSAlert()
-        alert.messageText = title
-        alert.informativeText = detail
-        let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 640, height: 260))
-        let details = NSTextView(frame: scroll.bounds)
-        details.isEditable = false
-        details.isVerticallyResizable = true
-        details.autoresizingMask = [.width]
-        details.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
-        details.textContainerInset = NSSize(width: 8, height: 8)
-        details.string = rows.map { url, details in
-            ([url.path] + details.map { "  " + $0 }).joined(separator: "\n")
-        }.joined(separator: "\n\n")
-        scroll.documentView = details
-        scroll.hasVerticalScroller = true
-        alert.accessoryView = scroll
-        alert.addButton(withTitle: canStage ? "Stage Changes" : "Done")
-        if canStage { alert.addButton(withTitle: "Cancel") }
-        return alert.runModal() == .alertFirstButtonReturn && canStage
-    }
 }

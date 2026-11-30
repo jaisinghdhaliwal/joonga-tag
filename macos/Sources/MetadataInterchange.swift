@@ -74,10 +74,15 @@ extension Library {
             }
             DispatchQueue.main.async {
                 self.busy = false
-                let count = rows.filter { !$0.1.isEmpty }.count
-                guard self.reviewBatch("Review Sidecar Matches", rows: rows.map { ($0.0, [$0.2]) }, canStage: count > 0) else { return }
-                for (url, operations, _) in rows { self.writeMetadata(operations, to: [url]) }
-                self.message = "Staged matching sidecars for \(count) files."
+                self.message = ""
+                let selected = self.reviewBatch("Review Sidecar Matches", rows: rows.map { url, operations, info in
+                    BatchReviewRow(url: url, details: [info] + operations, canStage: !operations.isEmpty)
+                })
+                guard !selected.isEmpty else { return }
+                var pending = self.workflowDrafts
+                for (url, operations, _) in rows where selected.contains(url) { pending[url.path, default: []] += operations }
+                self.workflowDrafts = pending
+                self.message = "Staged matching sidecars for \(selected.count) files."
             }
         }
     }
@@ -100,12 +105,18 @@ extension Library {
             let inputRows = Dictionary(grouping: document.dropFirst().filter { $0.count == header.count }) {
                 InterchangeFormats.unprotectCSV($0[pathIndex])
             }
+            guard Set(header.map { $0.lowercased() }).count == header.count else {
+                DispatchQueue.main.async { self.busy = false; self.message = "Each CSV column must have a unique name." }
+                return
+            }
             let columns = header.indices.filter { InterchangeFormats.csvTag(header[$0]) }
+            let metadata = self.readReviewBatch(urls.filter { inputRows[$0.path]?.count == 1 })
             let changes = urls.map { url -> (URL, [String: String], [String]) in
                 guard let rows = inputRows[url.path], rows.count == 1, let row = rows.first else {
                     return (url, [:], [inputRows[url.path] == nil ? "No matching SourceFile." : "Duplicate SourceFile rows."])
                 }
-                let current = self.read(url).merging(pending[url.path] ?? [:]) { _, draft in draft }
+                guard let document = metadata[url.path] else { return (url, [:], ["Could not read metadata."]) }
+                let current = document.merging(pending[url.path] ?? [:]) { _, draft in draft }
                 var values = [String: String]()
                 var details = [String]()
                 for index in columns {
@@ -121,12 +132,17 @@ extension Library {
             }
             DispatchQueue.main.async {
                 self.busy = false
-                let count = changes.filter { !$0.1.isEmpty }.count
-                guard self.reviewBatch("Review CSV Changes", rows: changes.map { ($0.0, $0.2) }, canStage: count > 0) else { return }
-                for (url, values, _) in changes where !values.isEmpty {
-                    self.drafts[url.path, default: [:]].merge(values) { _, new in new }
+                self.message = ""
+                let selected = self.reviewBatch("Review CSV Changes", rows: changes.map { url, values, details in
+                    BatchReviewRow(url: url, details: details, canStage: !values.isEmpty)
+                })
+                guard !selected.isEmpty else { return }
+                var pending = self.drafts
+                for (url, values, _) in changes where selected.contains(url) {
+                    pending[url.path, default: [:]].merge(values) { _, new in new }
                 }
-                self.message = "Staged CSV changes for \(count) files."
+                self.drafts = pending
+                self.message = "Staged CSV changes for \(selected.count) files."
             }
         }
     }
@@ -167,20 +183,22 @@ extension Library {
         busy = true
         message = "Exporting metadata…"
         DispatchQueue.global(qos: .userInitiated).async {
-            let rows = urls.map { url in
-                self.read(url).compactMapValues { $0 as? String ?? ($0 as? NSNumber)?.stringValue }
+            let metadata = self.readReviewBatch(urls)
+            let readable = urls.filter { metadata[$0.path] != nil }
+            let rows = readable.map { url in
+                (metadata[url.path] ?? [:]).compactMapValues { $0 as? String ?? ($0 as? NSNumber)?.stringValue }
                     .filter { $0.key != "SourceFile" }
             }
             let keys = Set(rows.flatMap { $0.keys }).sorted()
             let header = (["SourceFile"] + keys).map(Self.csvCell).joined(separator: ",")
-            let body = zip(urls, rows).map { url, row in
+            let body = zip(readable, rows).map { url, row in
                 ([url.path] + keys.map { row[$0] ?? "" }).map(Self.csvCell).joined(separator: ",")
             }
             let status: String
             do {
                 guard !keys.isEmpty else { throw CocoaError(.fileReadCorruptFile) }
                 try ([header] + body).joined(separator: "\r\n").write(to: destination, atomically: true, encoding: .utf8)
-                status = "Exported metadata for \(rows.filter { !$0.isEmpty }.count) of \(urls.count) files."
+                status = "Exported metadata for \(readable.count) of \(urls.count) files."
             } catch { status = "CSV export failed. " + error.localizedDescription }
             DispatchQueue.main.async { self.busy = false; self.message = status }
         }

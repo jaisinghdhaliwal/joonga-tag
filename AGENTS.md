@@ -239,7 +239,19 @@ platform. On Windows the parsing and matching code is in the core project.
 | Windows x64 | `.\\windows\\Build.ps1 -Runtime win-x64` | Build verifies ExifTool, publishes self-contained app and runs core tests. |
 | Windows ARM64 | `.\\windows\\Build.ps1 -Runtime win-arm64` | Same core checks; confirm native visual/runtime behaviour on ARM hardware. |
 
-### Current state (2026-11-29)
+### Current state (2026-11-30)
+
+- Timestamp, GPX, CSV and adjacent sidecar reviews show searchable file lists
+  and per-file details. Users can exclude individual files before staging.
+  Tag comparisons use the same browser in read-only mode. Metadata reads run
+  in batches of 60 for these timestamp, CSV and comparison workflows and
+  retain readable rows when selected files are missing. GPX checks EXIF
+  subseconds and CSV import rejects duplicate column names.
+  The macOS review filters, workspace switcher and inspector segments share
+  the resolved coral/system accent. An isolated macOS visual test verified
+  search, skipped-file details, per-file exclusion and coral filter selection.
+  The Windows review was cross-built for x64 and ARM64. Native interaction
+  testing on Windows remains open.
 
 - The inspector on both platforms has tag context menus for copying the
   name/value, staging clipboard or other-pane values, and comparing one

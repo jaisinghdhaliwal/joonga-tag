@@ -76,3 +76,37 @@ struct MetadataStatusLabel: View {
         }
     }
 }
+
+struct AccentSegments<Value: Hashable>: View {
+    let label: String
+    let options: [(Value, String)]
+    @Binding var selection: Value
+    @Environment(\.joongaAccent) private var accent
+    @Environment(\.isEnabled) private var enabled
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(options, id: \.0) { value, title in
+                let selected = selection == value
+                Button { selection = value } label: {
+                    Text(title)
+                        .font(.system(size: 12, weight: selected ? .semibold : .regular))
+                        .foregroundStyle(selected ? accent.selectionText(active: true) : Color.primary)
+                        .lineLimit(1)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 5)
+                        .background(selected ? accent.selectionFill(active: true) : .clear,
+                                    in: RoundedRectangle(cornerRadius: 5))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(selected ? [.isSelected] : [])
+            }
+        }
+        .padding(2)
+        .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 7))
+        .opacity(enabled ? 1 : 0.5)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(label)
+    }
+}

@@ -20,6 +20,12 @@ public sealed record CaptureTimestamp(DateTime WallClock, string Fraction, strin
         ["ExifIFD:CreateDate"] = "ExifIFD:OffsetTimeDigitized",
         ["IFD0:ModifyDate"] = "ExifIFD:OffsetTime"
     };
+    private static readonly Dictionary<string,string> ExifSubseconds = new()
+    {
+        ["ExifIFD:DateTimeOriginal"] = "ExifIFD:SubSecTimeOriginal",
+        ["ExifIFD:CreateDate"] = "ExifIFD:SubSecTimeDigitized"
+    };
+    public static IEnumerable<string> TrackFields => Fields.Take(7).Concat(ExifOffsets.Values).Concat(ExifSubseconds.Values);
 
     private const string Format = "yyyy:MM:dd HH:mm:ss";
     private static readonly Regex Syntax = new(@"\A(\d{4}:\d{2}:\d{2} \d{2}:\d{2}:\d{2})(\.\d+)?(Z|[+-]\d{2}:\d{2})?\z", RegexOptions.CultureInvariant);
@@ -56,7 +62,11 @@ public sealed record CaptureTimestamp(DateTime WallClock, string Fraction, strin
                 if (Offset(stamp.Zone) is not { } explicitOffset) continue;
                 offset = explicitOffset;
             }
-            double.TryParse(stamp.Fraction, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var fraction);
+            var digits = stamp.Fraction;
+            if (digits.Length == 0 && ExifSubseconds.TryGetValue(field, out var fractionTag) &&
+                tags.TryGetValue(fractionTag, out var subsecond) && subsecond.All(char.IsAsciiDigit))
+                digits = "." + subsecond;
+            double.TryParse(digits, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var fraction);
             try { return stamp.WallClock.AddSeconds(correction - offset * 60 + fraction); }
             catch (ArgumentOutOfRangeException) { continue; }
         }

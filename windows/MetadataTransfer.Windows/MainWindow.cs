@@ -414,25 +414,26 @@ public sealed partial class MainWindow : Window
     private async void CompareInspectorTag(string tag, string[] targets)
     {
         if (exif is not { } tool || targets.Length < 2) return;
-        var results = new List<string>();
+        var results = new List<BatchReviewRow>();
         await RunOperation(async token =>
         {
+            var metadata = await tool.ReadMetadataBatchAsync(targets, token);
             foreach (var path in targets)
             {
                 string display;
                 if (drafts.GetValueOrDefault(path)?.TryGetValue(tag, out var draft) == true)
                     display = draft.Length == 0 ? "Pending removal" : draft + " (pending)";
-                else
+                else if (metadata.TryGetValue(path, out var tags))
                 {
-                    var tags = await tool.ReadAsync(path, token);
                     display = tags.GetValueOrDefault(tag) ??
                         Metadata.Build([tags], []).FirstOrDefault(field => field.Tag.Equals(tag, StringComparison.OrdinalIgnoreCase))?.Value ?? "";
                     if (display.Length == 0) display = "Not set";
                 }
-                results.Add(path + "\n  " + display);
+                else display = "Could not read metadata.";
+                results.Add(new(path, [display]));
             }
             token.ThrowIfCancellationRequested();
-            UI.Results(this, "Compare " + tag, string.Join("\n\n", results));
+            ReviewBatch("Compare " + tag, results, "Values for the selected files.");
             status.Text = "";
         }, "Reading " + tag + "…");
     }

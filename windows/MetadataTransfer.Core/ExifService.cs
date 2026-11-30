@@ -102,27 +102,33 @@ public sealed class ExifService
     public async Task<Dictionary<string, (Dictionary<string,string> Tags, GeoPoint? Location)>> ReadWorkspaceBatchAsync(
         IReadOnlyList<string> paths, CancellationToken cancel)
     {
-        // An argument file avoids Windows' command-line length limit for long Unicode paths.
-        var argumentFile = Path.GetTempFileName();
-        try
+        var metadata = await ReadMetadataBatchAsync(paths, cancel, coordinateFormat: "%+.8f");
+        return metadata.ToDictionary(entry => entry.Key,
+            entry => (entry.Value, WorkspaceLocation(entry.Key, entry.Value)), StringComparer.OrdinalIgnoreCase);
+    }
+
+    public async Task<Dictionary<string, Dictionary<string,string>>> ReadMetadataBatchAsync(
+        IEnumerable<string> paths, CancellationToken cancel, IEnumerable<string>? fields = null, string? coordinateFormat = null)
+    {
+        var result = new Dictionary<string, Dictionary<string,string>>(StringComparer.OrdinalIgnoreCase);
+        var options = new List<string> { "-j", "-G1", "-s" };
+        if (coordinateFormat is not null) options.AddRange(["-c", coordinateFormat]);
+        if (fields is not null) options.AddRange(fields.Select(field => "-" + field));
+        foreach (var batch in paths.Chunk(60))
         {
-            await File.WriteAllLinesAsync(argumentFile, paths.Select(Path.GetFullPath), Utf8NoBom, cancel);
-            var (_, output, error) = await RunProcessAsync(
-                ["-charset", "filename=UTF8", "-j", "-G1", "-s", "-c", "%+.8f", "-@", argumentFile], cancel);
+            cancel.ThrowIfCancellationRequested();
+            var (_, output, error) = await RunWithUtf8ArgsAsync(options.Concat(batch.Select(Path.GetFullPath)), cancel);
+            if (string.IsNullOrWhiteSpace(output) && batch.All(path => !File.Exists(path))) continue;
             if (string.IsNullOrWhiteSpace(output)) throw new IOException(error);
             using var document = JsonDocument.Parse(output);
-            var result = new Dictionary<string, (Dictionary<string,string>, GeoPoint?)>(StringComparer.OrdinalIgnoreCase);
             foreach (var item in document.RootElement.EnumerateArray())
             {
                 if (!item.TryGetProperty("SourceFile", out var source) || source.GetString() is not string file ||
                     item.TryGetProperty("ExifTool:Error", out _) || item.TryGetProperty("Error", out _)) continue;
-                var path = Path.GetFullPath(file);
-                var tags = item.EnumerateObject().ToDictionary(p => p.Name, p => p.Value.ToString());
-                result[path] = (tags, WorkspaceLocation(path, tags));
+                result[Path.GetFullPath(file)] = item.EnumerateObject().ToDictionary(p => p.Name, p => p.Value.ToString());
             }
-            return result;
         }
-        finally { File.Delete(argumentFile); }
+        return result;
     }
 
     private static GeoPoint? WorkspaceLocation(string path, Dictionary<string,string> tags)
