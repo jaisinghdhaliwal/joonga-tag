@@ -36,6 +36,10 @@ final class Library: ObservableObject {
  @Published var showSettings = false
  @Published var showPhotosImport = false
  @Published var drafts = [String: [String: String]]() { didSet { pendingVersion += 1 } }
+ @Published var inspectedDocuments = [String: [String: Any]]()
+ @Published var dateDSTPreferences = [String: Bool]()
+ @Published var pendingZoneOverrides = [String: String]()
+ @Published var dateResetVersion = 0
  @Published var editOriginal = false
  @Published var editing = true
  @Published var newTag = ""
@@ -292,9 +296,11 @@ final class Library: ObservableObject {
    locationPins = pins
    guard mode == .metadata && showInspector else {
     if !metadata.isEmpty { metadata = [] }
+    if !inspectedDocuments.isEmpty { inspectedDocuments = [:] }
     if reading { reading = false }
     return
    }
+   inspectedDocuments = Dictionary(items.map { ($0.url.path, $0.tags) }, uniquingKeysWith: { _, latest in latest })
    let tagDocs = items.map(\.tags)
    if tagDocs.count <= 1 {
     metadata = aggregateMetadata(tagDocs)
@@ -312,7 +318,7 @@ final class Library: ObservableObject {
    }
    return
   }
-  metadata=[]; locationPins=[]
+  metadata=[]; locationPins=[]; inspectedDocuments=[:]
   guard let pair=selected else { reading=false; return }
   let urls=selectedTargets
   let selectedIDs = activeOriginals ? originalSelection : exportSelection
@@ -320,10 +326,16 @@ final class Library: ObservableObject {
   reading=true
   DispatchQueue.global(qos:.userInitiated).async {
    let rows: [MetadataRow]
+   let loadedDocs: [String: [String: Any]]
    if urls.count > 1 {
-    rows = aggregateMetadata(urls.map(self.read), referenceDocuments: referenceURLs.map(self.read))
+    let targetDocs = urls.map { ($0.path, self.read($0)) }
+    loadedDocs = Dictionary(targetDocs, uniquingKeysWith: { _, latest in latest })
+    rows = aggregateMetadata(targetDocs.map(\.1), referenceDocuments: referenceURLs.map(self.read))
    } else {
     let a=pair.original.map{self.read($0)} ?? [:], b=self.read(pair.exported)
+    var docs = [pair.exported.path: b]
+    if let original = pair.original { docs[original.path] = a }
+    loadedDocs = docs
     let otherRows=Set(a.keys).union(b.keys).filter { cameraTagName($0) == nil && !$0.hasPrefix("System:") && !$0.hasPrefix("ExifTool:") && $0 != "SourceFile" }.sorted().map { key in
      let parts=key.split(separator:":").map(String.init)
      return MetadataRow(id:key,name:parts.last ?? key,group:parts.first ?? "",original:a[key].map{String(describing:$0)} ?? "—",exported:b[key].map{String(describing:$0)} ?? "—")
@@ -331,7 +343,7 @@ final class Library: ObservableObject {
     rows = (otherRows + comparedCameraRows(original:a, exported:b)).sorted { $0.id < $1.id }
    }
    let pins=(urls.isEmpty ? [pair.exported] : urls).compactMap(self.readLocation)
-   DispatchQueue.main.async { guard self.inspectionVersion == version else { return }; self.metadata=rows; self.locationPins=pins; self.reading=false }
+   DispatchQueue.main.async { guard self.inspectionVersion == version else { return }; self.inspectedDocuments=loadedDocs; self.metadata=rows; self.locationPins=pins; self.reading=false }
   }
  }
  private func selectableIDs(originals: Bool) -> [String] {
@@ -577,12 +589,12 @@ struct FilePane: View {
 func category(_ row:MetadataRow)->String {
  let key=row.name.lowercased(), group=row.group.lowercased()
  if key.contains("gps") || group.contains("gps") || key.contains("latitude") || key.contains("longitude") || key.contains("location") || ["city","country","countrycode","state","province-state","sublocation"].contains(key) {return "Location"}
- if key.contains("date") || key.contains("time") && !key.contains("duration") && !key.contains("scale") && key != "exposuretime" {return "Dates & Times"}
+ if ["currenttime","postertime","previewtime","selectiontime"].contains(key) || key.contains("video") || key.contains("frame") || key.contains("compressor") || key.contains("bitrate") {return "Video"}
+ if ["daylightsavings","hometowndst","destinationdst"].contains(key) || key.contains("date") || key.contains("time") && !key.contains("duration") && !key.contains("scale") && key != "exposuretime" {return "Dates & Times"}
  if key.contains("lens") || ["make","model","serialnumber","cameramodelname","software"].contains(key) {return "Camera & Lens"}
  if group == "capture" || key == "fnumber" || key.contains("exposure") || key.contains("aperture") || key.contains("shutter") || key.contains("focal") || key.contains("iso") || key.contains("flash") || key.contains("whitebalance") {return "Capture Settings"}
  if key.contains("audio") || key.contains("sample") || key.contains("channel") || group.contains("audio") {return "Audio"}
  if key.contains("color") || key.contains("colour") || key.contains("profile") || key.contains("gamma") || key.contains("primaries") {return "Colour"}
- if key.contains("video") || key.contains("frame") || key.contains("compressor") || key.contains("bitrate") {return "Video"}
  if ["filetype","filesize","mimetype","imagesize","imagewidth","imageheight","duration","rotation","megapixels"].contains(key) {return "Information"}
  return "Other Metadata"
 }
@@ -594,6 +606,7 @@ struct Inspector: View {
  @Environment(\.joongaAccent) private var accent
  @State private var metadataSearch = ""
  @State private var expanded:Set<String>=["Pinned Tags","Information","Camera & Lens","Capture Settings","Dates & Times","Location","Video","Audio","Colour"]
+ @State private var showAdvancedDates = false
  @State private var pinnedTags = Set(JoongaTagStorage.stringArray(forKey: "PinnedMetadataTags") ?? [])
  var searchQuery: String { metadataSearch.trimmingCharacters(in: .whitespacesAndNewlines) }
  var multiSelection: Bool { library.selectedTargets.count > 1 }
@@ -680,8 +693,17 @@ struct Inspector: View {
         }
         Text(library.editingTargets.count > 1 ? "Changes apply to all \(library.editingTargets.count) selected files" : library.editingTargets.first?.path ?? "Select a file").font(.caption2).foregroundStyle(.secondary).textSelection(.enabled)
         HStack {
-         Button("Revert") { for url in library.editingTargets { library.drafts[url.path]=nil; library.locationDrafts[url.path]=nil; library.workflowDrafts[url.path]=nil } }
-          .disabled(!library.editingTargets.contains { library.pendingPaths.contains($0.path) } || library.busy)
+         Button("Revert") {
+          for url in library.editingTargets {
+           library.drafts[url.path]=nil
+           library.locationDrafts[url.path]=nil
+           library.workflowDrafts[url.path]=nil
+           library.dateDSTPreferences[url.path]=nil
+           library.pendingZoneOverrides[url.path]=nil
+          }
+          library.dateResetVersion += 1
+         }
+          .disabled(!library.editingTargets.contains { library.pendingPaths.contains($0.path) || library.dateDSTPreferences[$0.path] != nil || library.pendingZoneOverrides[$0.path] != nil } || library.busy)
          Spacer()
         }
         HStack {
@@ -698,7 +720,9 @@ struct Inspector: View {
         let values=groupedRows[section] ?? []
         let showMap = library.mode == .transfer && section == "Location" && !library.selectedTargets.isEmpty &&
          (searchQuery.isEmpty || "Location GPS Map".localizedCaseInsensitiveContains(searchQuery))
-        if !values.isEmpty || showMap {
+        let showUnifiedDates = section == "Dates & Times" && !library.selectedTargets.isEmpty &&
+         (!values.isEmpty || searchQuery.isEmpty || "Dates Times Time Zone Daylight Saving DST".localizedCaseInsensitiveContains(searchQuery))
+        if !values.isEmpty || showMap || showUnifiedDates {
          let isOpen = expanded.contains(section)
          Button {
           withAnimation(reduceMotion ? nil : .easeInOut(duration:0.16)) {
@@ -736,21 +760,39 @@ struct Inspector: View {
            .frame(maxWidth: .infinity, alignment: .leading)
            .padding(.bottom, 8)
           }
-          ForEach(values) { row in
-           HStack(alignment:.top,spacing:12) {
-            Text(readable(row.name)).font(.system(size:11)).foregroundStyle(.secondary).frame(maxWidth:.infinity,alignment:.leading)
-            VStack(alignment:.trailing,spacing:4) {
-             if library.editing, let tag=editableMetadataTag(row,rows:library.metadata) { MetadataValueEditor(library: library, row: row, tag:tag).disabled(library.busy) }
-             else if row.mixed { MetadataStatusLabel(title: "Multiple values", symbol: "circle.lefthalf.filled") }
-             else {
-              MetadataValueDisplay(row:row, preferOriginal:library.editing ? library.editOriginal : library.activeOriginals, hasOriginal:selected.original != nil)
-              if library.editing { Label(row.group == "Composite" ? "Calculated" : "Read-only",systemImage:"lock").font(.system(size:9)).foregroundStyle(.secondary).help(row.group == "Composite" ? "ExifTool calculates this value from other metadata; edit the underlying capture tags instead." : "This is file information, not an editable metadata field.") }
-             }
-            }.font(.system(size:11)).multilineTextAlignment(.trailing).textSelection(.enabled).frame(maxWidth:.infinity,alignment:.trailing)
-           }.padding(.vertical,7)
-            .contentShape(Rectangle())
-            .contextMenu { TagContextMenu(library: library, row: row, pinned: $pinnedTags) }
-           Divider().opacity(0.5)
+          if showUnifiedDates {
+           UnifiedDatesSection(
+            library: library,
+            showAdvanced: $showAdvancedDates,
+            searchActive: !searchQuery.isEmpty,
+            advancedCount: values.count
+           )
+          }
+          if !showUnifiedDates || showAdvancedDates || !searchQuery.isEmpty {
+           let nameCounts = Dictionary(grouping: values) { $0.name.lowercased() }.mapValues(\.count)
+           ForEach(values) { row in
+            HStack(alignment:.top,spacing:12) {
+             VStack(alignment: .leading, spacing: 2) {
+              Text(readable(row.name)).font(.system(size:11)).foregroundStyle(.secondary)
+              if (nameCounts[row.name.lowercased()] ?? 0) > 1, !row.group.isEmpty {
+               Text(UnifiedDateSupport.readableGroup(row.group))
+                .font(.system(size: 9.5))
+                .foregroundStyle(.tertiary)
+              }
+             }.frame(maxWidth:.infinity,alignment:.leading)
+             VStack(alignment:.trailing,spacing:4) {
+              if library.editing, let tag=editableMetadataTag(row,rows:library.metadata) { MetadataValueEditor(library: library, row: row, tag:tag).disabled(library.busy) }
+              else if row.mixed { MetadataStatusLabel(title: "Multiple values", symbol: "circle.lefthalf.filled") }
+              else {
+               MetadataValueDisplay(row:row, preferOriginal:library.editing ? library.editOriginal : library.activeOriginals, hasOriginal:selected.original != nil)
+               if library.editing { Label(row.group == "Composite" ? "Calculated" : "Read-only",systemImage:"lock").font(.system(size:9)).foregroundStyle(.secondary).help(row.group == "Composite" ? "ExifTool calculates this value from other metadata; edit the underlying capture tags instead." : "This is file information, not an editable metadata field.") }
+              }
+             }.font(.system(size:11)).multilineTextAlignment(.trailing).textSelection(.enabled).frame(maxWidth:.infinity,alignment:.trailing)
+            }.padding(.vertical,7)
+             .contentShape(Rectangle())
+             .contextMenu { TagContextMenu(library: library, row: row, pinned: $pinnedTags) }
+            Divider().opacity(0.5)
+           }
           }
          }
         }

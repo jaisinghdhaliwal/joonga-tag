@@ -88,6 +88,14 @@ changes; do not stop at a technically functional layout.
 - Full source/destination paths must be discoverable in headers/tooltips and
   pane folder icons must open/select their locations.
 - Quick Look/quick preview remains available from Space and the context menu.
+- **Dates & Times** presents one unified **Date & Time** editor, a **Time Zone**
+  UTC offset picker, and a **Daylight Saving** (`+1h`) switch, with all
+  individual date/time/offset tags collapsed under the **Date & Time**
+  disclosure arrow as **Advanced Options** (auto-expanded when searching).
+  Changing **Time Zone** or **Daylight Saving** keeps the displayed clock time
+  and stages the effective UTC offset across EXIF/XMP/QuickTime tags (`Keys:CreationDate`
+  with offset and UTC-converted QuickTime/Track tags on video, plus existing
+  MakerNote DST tags when present).
 
 ### Workspaces
 
@@ -155,6 +163,8 @@ clipboard, sidecar and CSV workflows. On Windows, `ExifService` owns ExifTool
 invocations for sidecars.
 The timestamp and track matching logic lives in `TimeAndTrack` on each
 platform. On Windows the parsing and matching code is in the core project.
+The unified Dates & Times, Time Zone, and Daylight Saving staging logic lives
+in `macos/Sources/UnifiedDates.swift` and `windows/MetadataTransfer.Core/UnifiedDates.cs`.
 
 ### macOS
 
@@ -241,6 +251,32 @@ platform. On Windows the parsing and matching code is in the core project.
 | macOS | `bash macos/build.command` | Verify `Assets.car`, bundled `Contents/Resources/exiftool/exiftool`, both slices with `lipo`, and strict code-sign verification. |
 | Windows x64 | `.\\windows\\Build.ps1 -Runtime win-x64` | Build verifies ExifTool, publishes self-contained app and runs core tests. |
 | Windows ARM64 | `.\\windows\\Build.ps1 -Runtime win-arm64` | Same core checks; confirm native visual/runtime behaviour on ARM hardware. |
+
+### Current state (2026-12-01)
+
+- Redesigned the **Dates & Times** inspector section on both macOS and Windows
+  around three camera-style controls: a single unified **Date & Time** field
+  (`YYYY:MM:DD HH:MM:SS`, also accepting ISO `-`/`T` separators), an easily
+  editable **Time Zone** UTC offset selector, and a **Daylight Saving** (`+1h`)
+  switch. Clicking the disclosure arrow beside **Date & Time** expands
+  **Advanced Options** with every underlying date/time/offset tag (and search
+  auto-expands them). Changing Time Zone or Daylight Saving preserves the
+  displayed local clock time, converts QuickTime/Track UTC container tags on
+  video while writing `Keys:CreationDate`, updates `ExifIFD:OffsetTime*` and
+  existing XMP inline zones, and updates already-present MakerNote DST tags
+  (`Canon:DaylightSavings`, `Nikon:DaylightSavings`, `Pentax:HometownDST`/
+  `DestinationDST`). Moved QuickTime playback-head positions (`CurrentTime`,
+  `PosterTime`, `PreviewTime`, `SelectionTime`) into **Video**, added `Track 1`/
+  `Track 2` group subtitles for duplicate tag names, and prioritized
+  `Keys:CreationDate` over `QuickTime:CreateDate` for video capture dates.
+- Verified locally on macOS: universal `arm64` + `x86_64` build with Xcode
+  toolchain (`Assets.car`, ExifTool `13.64`, strict `codesign`), 29 native
+  Swift unit + ExifTool round-trip checks across JPEG, PNG, and MP4 (including
+  `Keys:CreationDate` + UTC QuickTime/Track conversion and offset clearing),
+  and offscreen dark/light inspector snapshots. Windows `.cs` changes and new
+  `MetadataTransfer.Tests` checks could not be compiled or run locally because
+  `dotnet` is not installed on this Mac; Windows CI and native desktop
+  interaction QA remain open.
 
 ### Current state (2026-11-30)
 

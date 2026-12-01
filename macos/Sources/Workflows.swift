@@ -55,7 +55,14 @@ extension Library {
             }
             let paths = saved, result = messages.joined(separator: "\n")
             DispatchQueue.main.async {
-                for path in paths { self.drafts[path] = nil; self.locationDrafts[path] = nil; self.workflowDrafts[path] = nil }
+                for path in paths {
+                    self.drafts[path] = nil
+                    self.locationDrafts[path] = nil
+                    self.workflowDrafts[path] = nil
+                    self.dateDSTPreferences[path] = nil
+                    self.pendingZoneOverrides[path] = nil
+                }
+                self.dateResetVersion += 1
                 self.busy = false
                 self.message = "Saved \(paths.count) of \(changes.count) files"
                 self.report = result

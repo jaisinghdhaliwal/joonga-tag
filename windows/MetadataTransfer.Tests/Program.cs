@@ -62,6 +62,31 @@ try
     Check(fields.Any(f=>f.Name=="ExposureTime"&&f.Writable)&&fields.Any(f=>f.Name=="GPSLongitude"&&f.Writable),"missing common capture and location fields available");
     Check(fields.Single(f=>f.Tag=="Composite:Aperture").WriteTag=="FNumber","calculated aperture routes to stored tag");
     var missing=Metadata.Build([t1,new Dictionary<string,string>()],[]);Check(missing.Single(f=>f.Name=="Make").Mixed,"missing vs populated field is mixed");
+    Check(Metadata.Category("QuickTime:CurrentTime") == "Video" &&
+        Metadata.Category("QuickTime:PosterTime") == "Video" &&
+        Metadata.Category("Canon:DaylightSavings") == "Dates & Times" &&
+        UnifiedDateSupport.ReadableGroup("Track2") == "Track 2",
+        "playback-head times move to Video, DST tags to Dates & Times, and track groups format cleanly");
+    Check(UnifiedDateSupport.NormalizeClock("2024-10-03T02:21:40") == "2024:10:03 02:21:40" &&
+        UnifiedDateSupport.EffectiveOffset("+00:00", true) == "+01:00" &&
+        UnifiedDateSupport.EffectiveOffset("", true) == "+01:00" &&
+        UnifiedDateSupport.EffectiveOffset("+14:00", true) == "+14:00" &&
+        !UnifiedDateSupport.CanEnableDst("+14:00"),
+        "unified date normalization and DST offset math respect bounds");
+    var canonStored = new Dictionary<string, string>
+    {
+        ["ExifIFD:DateTimeOriginal"] = "2024:10:03 02:21:40",
+        ["ExifIFD:OffsetTimeOriginal"] = "+01:00",
+        ["Canon:DaylightSavings"] = "On"
+    };
+    var canonState = UnifiedDateSupport.ReadFileState("photo.jpg", canonStored, null, null, null);
+    Check(canonState.Clock == "2024:10:03 02:21:40" && canonState.BaseOffset == "+00:00" &&
+        canonState.EffectiveOffset == "+01:00" && canonState.Dst && canonState.HasMakerNoteDst,
+        "MakerNote DST splits effective offset into base zone plus +1h");
+    var canonOff = UnifiedDateSupport.StageUnifiedTimeZone("+00:00", false, "photo.jpg", canonStored, null, canonState.Dst, null);
+    Check(canonOff.Edits["Canon:DaylightSavings"] == "Off" &&
+        canonOff.Edits["ExifIFD:OffsetTimeOriginal"] == "+00:00",
+        "toggling DST off updates existing MakerNote DST and EXIF offsets");
     var executable=args.FirstOrDefault()??ExifService.Find(null);
     if(executable is not null)
     {
@@ -142,6 +167,50 @@ try
             review[video].GetValueOrDefault("XMP-dc:Title") == title &&
             review.Values.All(tags => !tags.ContainsKey("File:FileSize")),
             "selective review reads continue after an entirely missing chunk");
+
+        var unifiedJpg = Path.Combine(root, "unified.jpg");
+        File.Copy(Path.Combine(AppContext.BaseDirectory, "Fixtures", "sample.jpg"), unifiedJpg);
+        var jpgDateEdits = UnifiedDateSupport.StageUnifiedDate("2024:10:03 02:21:40", unifiedJpg, new Dictionary<string, string>(), null, null, null)!;
+        var jpgZoneEdits = UnifiedDateSupport.StageUnifiedTimeZone("+00:00", true, unifiedJpg, new Dictionary<string, string>(), jpgDateEdits, null, null).Edits;
+        foreach (var (k, v) in jpgZoneEdits) jpgDateEdits[k] = v;
+        Check((await exif.WriteAsync(unifiedJpg, jpgDateEdits.OrderBy(kv => kv.Key).Select(kv => $"-{kv.Key}={kv.Value}"))).Success,
+            "write unified date and DST offset to JPEG");
+        var readUnifiedJpg = await exif.ReadAsync(unifiedJpg);
+        Check(readUnifiedJpg.GetValueOrDefault("ExifIFD:DateTimeOriginal") == "2024:10:03 02:21:40" &&
+            readUnifiedJpg.GetValueOrDefault("ExifIFD:CreateDate") == "2024:10:03 02:21:40" &&
+            readUnifiedJpg.GetValueOrDefault("IFD0:ModifyDate") == "2024:10:03 02:21:40" &&
+            readUnifiedJpg.GetValueOrDefault("ExifIFD:OffsetTimeOriginal") == "+01:00" &&
+            readUnifiedJpg.GetValueOrDefault("ExifIFD:OffsetTimeDigitized") == "+01:00" &&
+            readUnifiedJpg.GetValueOrDefault("ExifIFD:OffsetTime") == "+01:00",
+            "JPEG unified date/time, time zone, and DST round-trip");
+        var clearJpgZone = UnifiedDateSupport.StageUnifiedTimeZone("", false, unifiedJpg, readUnifiedJpg, null, true, null).Edits;
+        Check((await exif.WriteAsync(unifiedJpg, clearJpgZone.OrderBy(kv => kv.Key).Select(kv => $"-{kv.Key}={kv.Value}"))).Success &&
+            !(await exif.ReadAsync(unifiedJpg)).ContainsKey("ExifIFD:OffsetTimeOriginal"),
+            "clearing JPEG time zone removes OffsetTime tags");
+
+        var unifiedMp4 = Path.Combine(root, "unified.mp4");
+        File.Copy(Path.Combine(AppContext.BaseDirectory, "Fixtures", "sample.mp4"), unifiedMp4);
+        var mp4Stored = await exif.ReadAsync(unifiedMp4);
+        var mp4ZonePending = UnifiedDateSupport.StageUnifiedTimeZone("+00:00", true, unifiedMp4, mp4Stored, null, null, null);
+        Check(mp4ZonePending.Edits.Count == 0 && mp4ZonePending.ZoneOverride == "+01:00",
+            "undated video defers zone override until Date & Time is provided");
+        var mp4Edits = UnifiedDateSupport.StageUnifiedDate("2024:10:03 02:21:40", unifiedMp4, mp4Stored, null, true, mp4ZonePending.ZoneOverride)!;
+        Check((await exif.WriteAsync(unifiedMp4, mp4Edits.OrderBy(kv => kv.Key).Select(kv => $"-{kv.Key}={kv.Value}"))).Success,
+            "write unified date and UTC-adjusted QuickTime/Track tags to MP4");
+        var readUnifiedMp4 = await exif.ReadAsync(unifiedMp4);
+        Check(readUnifiedMp4.GetValueOrDefault("Keys:CreationDate") == "2024:10:03 02:21:40+01:00" &&
+            readUnifiedMp4.GetValueOrDefault("QuickTime:CreateDate") == "2024:10:03 01:21:40" &&
+            readUnifiedMp4.GetValueOrDefault("QuickTime:ModifyDate") == "2024:10:03 01:21:40" &&
+            readUnifiedMp4.GetValueOrDefault("Track1:TrackCreateDate") == "2024:10:03 01:21:40" &&
+            readUnifiedMp4.GetValueOrDefault("Track1:MediaCreateDate") == "2024:10:03 01:21:40",
+            "MP4 keeps clock time in Keys:CreationDate and converts QuickTime/Track tags to UTC");
+        var mp4ShiftZone = UnifiedDateSupport.StageUnifiedTimeZone("+05:30", false, unifiedMp4, readUnifiedMp4, null, true, null).Edits;
+        Check((await exif.WriteAsync(unifiedMp4, mp4ShiftZone.OrderBy(kv => kv.Key).Select(kv => $"-{kv.Key}={kv.Value}"))).Success,
+            "update MP4 time zone while keeping displayed clock time");
+        var readShiftedMp4 = await exif.ReadAsync(unifiedMp4);
+        Check(readShiftedMp4.GetValueOrDefault("Keys:CreationDate") == "2024:10:03 02:21:40+05:30" &&
+            readShiftedMp4.GetValueOrDefault("QuickTime:CreateDate") == "2024:10:02 20:51:40",
+            "MP4 time zone change updates UTC QuickTime date across midnight while preserving clock time");
     }
     else Console.WriteLine("SKIP ExifTool integration: pass the executable path to enable it.");
     Console.WriteLine($"{passed} checks passed.");

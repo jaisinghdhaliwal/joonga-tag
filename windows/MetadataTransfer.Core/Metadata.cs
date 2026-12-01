@@ -19,12 +19,12 @@ public static partial class Metadata
     {
         var n = Name(key).ToLowerInvariant(); var g = Group(key).ToLowerInvariant();
         if (g.Contains("gps") || n.Contains("gps") || n.Contains("latitude") || n.Contains("longitude") || n.Contains("location") || new[]{"city","country","countrycode","state","sublocation"}.Contains(n)) return "Location";
-        if (n.Contains("date") || n.Contains("time") && !n.Contains("duration") && !n.Contains("scale") && n != "exposuretime") return "Dates & Times";
+        if (new[]{"currenttime","postertime","previewtime","selectiontime"}.Contains(n) || new[]{"video","frame","compressor","bitrate"}.Any(n.Contains)) return "Video";
+        if (new[]{"daylightsavings","hometowndst","destinationdst"}.Contains(n) || n.Contains("date") || n.Contains("time") && !n.Contains("duration") && !n.Contains("scale") && n != "exposuretime") return "Dates & Times";
         if (n.Contains("lens") || new[]{"make","model","serialnumber","cameramodelname","software"}.Contains(n)) return "Camera & Lens";
         if (new[]{"exposure","aperture","shutter","focal","iso","flash","whitebalance","fnumber"}.Any(n.Contains)) return "Capture Settings";
         if (new[]{"audio","sample","channel"}.Any(n.Contains)) return "Audio";
         if (new[]{"color","colour","profile","gamma","primaries"}.Any(n.Contains)) return "Colour";
-        if (new[]{"video","frame","compressor","bitrate"}.Any(n.Contains)) return "Video";
         if (new[]{"filetype","filesize","mimetype","imagesize","imagewidth","imageheight","duration","rotation","megapixels"}.Contains(n)) return "Information";
         return "Other Metadata";
     }

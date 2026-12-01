@@ -502,6 +502,7 @@ public sealed partial class MainWindow
     private void DropDrafts(string path)
     {
         drafts.Remove(path);locationDrafts.Remove(path);workflowDrafts.Remove(path);
+        dateDstPreferences.Remove(path);pendingZoneOverrides.Remove(path);
     }
 
     private void RemoveMedia(string[] paths)
@@ -656,7 +657,7 @@ internal sealed class WorkspaceMedia(string path) : INotifyPropertyChanged
     public string Region=>Tag("State","Province-State");
     public string Country=>Tag("Country","Country-PrimaryLocationName");
     public string Altitude=>Tag("GPSAltitude");
-    public string CaptureDate=>Tag("DateTimeOriginal","QuickTime:CreateDate","Keys:CreationDate","CreateDate");
+    public string CaptureDate=>Tag("DateTimeOriginal","Keys:CreationDate","QuickTime:CreateDate","CreateDate");
     public string Coordinates=>EffectiveLocation is { } point?string.Create(CultureInfo.InvariantCulture,$"{point.Latitude:F7}, {point.Longitude:F7}"):"";
     public (int HasLocation,double Latitude,double Longitude) GpsOrder => EffectiveLocation is { } point
         ? (1,point.Latitude,point.Longitude) : (0,0,0);
@@ -664,7 +665,7 @@ internal sealed class WorkspaceMedia(string path) : INotifyPropertyChanged
     public string Status=>pending?"Pending":readError is not null?"Read error":"";
     public event PropertyChangedEventHandler? PropertyChanged;
     private string Tag(params string[] names)=>names.Select(name=>Tags.GetValueOrDefault(name)??
-        Tags.FirstOrDefault(pair=>pair.Key.EndsWith(":"+name,StringComparison.Ordinal)).Value).FirstOrDefault(value=>!string.IsNullOrWhiteSpace(value))??"";
+        Tags.FirstOrDefault(pair=>pair.Key.EndsWith(":"+name,StringComparison.Ordinal)).Value).FirstOrDefault(value=>!string.IsNullOrWhiteSpace(value)&&!value.Trim().StartsWith("0000:00:00",StringComparison.Ordinal))??"";
     public void SetMetadata(Dictionary<string,string> tags,GeoPoint? point){Tags=tags;Location=point;readError=null;Changed();}
     public void SetReadError(string message){readError=message;Changed();}
     public void SetDraft(bool hasDraft,GeoPoint? point){if(pending!=hasDraft||draftLocation!=point){pending=hasDraft;draftLocation=point;Changed();}}

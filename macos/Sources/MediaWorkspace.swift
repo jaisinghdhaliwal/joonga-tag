@@ -58,8 +58,14 @@ struct MediaItem: Identifiable {
         }
         func lookup(_ names: String...) -> String {
             for name in names {
-                if let val = tags[name] { return String(describing: val) }
-                if let val = suffixMap[name] { return String(describing: val) }
+                if let val = tags[name] {
+                    let text = String(describing: val)
+                    if !text.isEmpty && !text.hasPrefix("0000:00:00") { return text }
+                }
+                if let val = suffixMap[name] {
+                    let text = String(describing: val)
+                    if !text.isEmpty && !text.hasPrefix("0000:00:00") { return text }
+                }
             }
             return ""
         }
@@ -67,7 +73,7 @@ struct MediaItem: Identifiable {
         self.make = lookup("Make", "Keys:Make")
         self.model = lookup("Model", "CameraModelName", "Keys:Model")
         self.lens = lookup("LensModel", "LensID", "Lens")
-        self.captureDate = lookup("DateTimeOriginal", "QuickTime:CreateDate", "Keys:CreationDate", "CreateDate")
+        self.captureDate = lookup("DateTimeOriginal", "Keys:CreationDate", "QuickTime:CreateDate", "CreateDate")
         self.dimensions = lookup("ImageSize")
         self.fileSize = lookup("FileSize")
         self.fileType = lookup("FileType")
@@ -278,6 +284,8 @@ extension Library {
             drafts[id] = nil
             locationDrafts[id] = nil
             workflowDrafts[id] = nil
+            dateDSTPreferences[id] = nil
+            pendingZoneOverrides[id] = nil
         }
         inspect()
     }
@@ -312,6 +320,9 @@ extension Library {
         drafts = [:]
         locationDrafts = [:]
         workflowDrafts = [:]
+        dateDSTPreferences = [:]
+        pendingZoneOverrides = [:]
+        dateResetVersion += 1
         metadata = []
         locationPins = []
         message = ""

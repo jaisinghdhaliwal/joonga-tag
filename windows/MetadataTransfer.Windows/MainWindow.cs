@@ -29,6 +29,9 @@ public sealed partial class MainWindow : Window
     private readonly Button previewPaneButton = new();
     private readonly StackPanel folderCommands = UI.Horizontal();
     private readonly Dictionary<string,Dictionary<string,string>> drafts=new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string,Dictionary<string,string>> inspectedDocuments=new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string,bool> dateDstPreferences=new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string,string> pendingZoneOverrides=new(StringComparer.OrdinalIgnoreCase);
     private string[] originalInputs=[],exportInputs=[],originalFiles=[],exportFiles=[];private Match[] matches=[];
     private FilePane? active;private bool selectionGuard,busy;private CancellationTokenSource? operation,inspection;private int inspectionVersion;
     private string lastReport="";
@@ -75,7 +78,10 @@ public sealed partial class MainWindow : Window
         }
         exports.DefaultRequested+=()=>{if(exports.Folder is null){status.Text="Choose a single exports folder first.";return;}settings.DefaultExports=exports.Folder;SaveSettings();status.Text="Default exports folder saved.";};
         exports.ClearDefaultRequested+=()=>{settings.DefaultExports=null;SaveSettings();status.Text="Default exports folder cleared.";};
-        inspector.HideRequested=ToggleInspector;inspector.Stage=Stage;inspector.DraftValue=DraftValue;inspector.SaveRequested=SaveEdits;inspector.RevertRequested=()=>{foreach(var p in SelectedPaths){drafts.Remove(p);locationDrafts.Remove(p);workflowDrafts.Remove(p);}inspector.RefreshFields();UpdatePending();};
+        inspector.HideRequested=ToggleInspector;inspector.Stage=Stage;inspector.DraftValue=DraftValue;inspector.SaveRequested=SaveEdits;inspector.RevertRequested=()=>{foreach(var p in SelectedPaths)DropDrafts(p);inspector.RefreshFields();UpdatePending();};
+        inspector.GetUnifiedDateSummary = () => GetUnifiedDateSummary(SelectedPaths);
+        inspector.StageUnifiedDate = StageUnifiedDate;
+        inspector.StageUnifiedTimeZone = StageUnifiedTimeZone;
         inspector.MapRequested += _ => OpenMapFromTransfer();
         inspector.PinnedTags = settings.PinnedMetadataTags.ToHashSet(StringComparer.OrdinalIgnoreCase);
         inspector.PinnedTagsChanged = () =>
@@ -383,6 +389,8 @@ public sealed partial class MainWindow : Window
             if(mode==WorkspaceMode.Metadata)
             {
                 var items=mediaItems.Where(item=>mediaSelection.Contains(item.Path)).ToArray();
+                inspectedDocuments.Clear();
+                foreach(var item in items) inspectedDocuments[item.Path]=item.Tags;
                 inspector.SetMetadata(Metadata.Build(items.Select(item=>item.Tags).ToArray(),[]),items.Select(i=>i.Location).OfType<GeoPoint>().ToArray(),false);
                 return;
             }
@@ -393,7 +401,10 @@ public sealed partial class MainWindow : Window
             var pins=Task.WhenAll(paths.Select(p=>reader.LocationAsync(p,token)));
             await Task.WhenAll(docs,refs,pins);
             if(version!=inspectionVersion||token.IsCancellationRequested)return;
-            inspector.SetMetadata(Metadata.Build(await docs,await refs), (await pins).OfType<GeoPoint>().ToArray(), paths.Length>1||references.Length>0);
+            var loadedDocs = await docs;
+            inspectedDocuments.Clear();
+            for(var i=0;i<paths.Length;i++) inspectedDocuments[paths[i]]=loadedDocs[i];
+            inspector.SetMetadata(Metadata.Build(loadedDocs,await refs), (await pins).OfType<GeoPoint>().ToArray(), paths.Length>1||references.Length>0);
         }
         catch(OperationCanceledException) when(token.IsCancellationRequested){}
         catch(Exception e)
@@ -410,6 +421,70 @@ public sealed partial class MainWindow : Window
     private void Stage(string tag,string value)
     {
         foreach(var path in SelectedPaths){if(!drafts.TryGetValue(path,out var values))drafts[path]=values=new();values[tag]=value;}UpdatePending();
+    }
+    private UnifiedDateSummary GetUnifiedDateSummary(string[] paths)
+    {
+        var states = paths.Select(path => UnifiedDateSupport.ReadFileState(
+            path,
+            inspectedDocuments.GetValueOrDefault(path) ?? new Dictionary<string, string>(),
+            drafts.GetValueOrDefault(path),
+            dateDstPreferences.TryGetValue(path, out var dst) ? dst : null,
+            pendingZoneOverrides.GetValueOrDefault(path))).ToArray();
+        return UnifiedDateSupport.Summarize(states);
+    }
+    private bool StageUnifiedDate(string rawClock)
+    {
+        if (busy || exif is null) return false;
+        var targets = SelectedPaths;
+        if (targets.Length == 0) return false;
+        var staged = new Dictionary<string, Dictionary<string, string>>(StringComparer.OrdinalIgnoreCase);
+        foreach (var path in targets)
+        {
+            var edits = UnifiedDateSupport.StageUnifiedDate(
+                rawClock,
+                path,
+                inspectedDocuments.GetValueOrDefault(path) ?? new Dictionary<string, string>(),
+                drafts.GetValueOrDefault(path),
+                dateDstPreferences.TryGetValue(path, out var dst) ? dst : null,
+                pendingZoneOverrides.GetValueOrDefault(path));
+            if (edits is null) return false;
+            staged[path] = edits;
+        }
+        foreach (var (path, edits) in staged)
+        {
+            if (!drafts.TryGetValue(path, out var values)) drafts[path] = values = new();
+            foreach (var (key, value) in edits) values[key] = value;
+            pendingZoneOverrides.Remove(path);
+        }
+        UpdatePending();
+        return true;
+    }
+    private void StageUnifiedTimeZone(string baseOffset, bool dst)
+    {
+        if (busy || exif is null) return;
+        var targets = SelectedPaths;
+        if (targets.Length == 0) return;
+        var effectiveDst = baseOffset.Length == 0 && !dst ? false : dst;
+        foreach (var path in targets)
+        {
+            var result = UnifiedDateSupport.StageUnifiedTimeZone(
+                baseOffset,
+                effectiveDst,
+                path,
+                inspectedDocuments.GetValueOrDefault(path) ?? new Dictionary<string, string>(),
+                drafts.GetValueOrDefault(path),
+                dateDstPreferences.TryGetValue(path, out var existingDst) ? existingDst : null,
+                pendingZoneOverrides.GetValueOrDefault(path));
+            dateDstPreferences[path] = result.EffectiveOffset.Length > 0 && effectiveDst;
+            if (result.ZoneOverride is { Length: > 0 } zoneOverride) pendingZoneOverrides[path] = zoneOverride;
+            else pendingZoneOverrides.Remove(path);
+            if (result.Edits.Count > 0)
+            {
+                if (!drafts.TryGetValue(path, out var values)) drafts[path] = values = new();
+                foreach (var (key, value) in result.Edits) values[key] = value;
+            }
+        }
+        UpdatePending();
     }
     private async void CompareInspectorTag(string tag, string[] targets)
     {
@@ -472,7 +547,7 @@ public sealed partial class MainWindow : Window
                 : await tool.WriteAsync(path,change.Operations);
             if(result.Success)
             {
-                drafts.Remove(path);workflowDrafts.Remove(path);locationDrafts.Remove(path);
+                DropDrafts(path);
                 var item=mediaItems.FirstOrDefault(item=>item.Path.Equals(path,StringComparison.OrdinalIgnoreCase));
                 if(item is not null) await ReloadItem(item,tool,CancellationToken.None);
             }

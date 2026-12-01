@@ -29,7 +29,11 @@ internal sealed class Inspector : DockPanel
     private readonly Button close;
     private int pending, imageVersion;
     private string? thumbnailPath, readMessage;
+    private bool showAdvancedDates;
     public Action<string,string>? Stage;
+    public Func<UnifiedDateSummary>? GetUnifiedDateSummary;
+    public Func<string,bool>? StageUnifiedDate;
+    public Action<string,bool>? StageUnifiedTimeZone;
     public HashSet<string> PinnedTags { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public Action? PinnedTagsChanged;
     public Action<string,string[]>? CompareTag;
@@ -163,12 +167,14 @@ internal sealed class Inspector : DockPanel
             (Editing||f.Mixed||f.Value.Length>0||f.Reference is not null) &&
             (query.Length==0||$"{f.Category} {Metadata.Readable(f.Name)} {f.Tag} {f.Value} {f.Reference}".Contains(query,StringComparison.OrdinalIgnoreCase))).ToArray();
         bool showLocation = query.Length == 0 || "Location GPS Map".Contains(query,StringComparison.OrdinalIgnoreCase);
-        if(filtered.Length==0 && (!showLocation||workspaceEditing)){groups.Children.Add(UI.Muted("No matching metadata."));return;}
+        bool showUnifiedDatesSearch = query.Length == 0 || "Dates Times Date Time Time Zone Daylight Saving DST".Contains(query,StringComparison.OrdinalIgnoreCase);
+        if(filtered.Length==0 && (!showLocation||workspaceEditing) && !showUnifiedDatesSearch){groups.Children.Add(UI.Muted("No matching metadata."));return;}
         foreach(var category in Metadata.Categories.Prepend("Pinned Tags"))
         {
             var values=filtered.Where(f=>(PinnedTags.Contains(f.Tag) ? "Pinned Tags" : f.Category)==category).ToArray();
             bool showMap = !workspaceEditing && category == "Location" && showLocation;
-            if (values.Length == 0 && !showMap) continue;
+            bool showUnifiedDates = category == "Dates & Times" && paths.Length > 0 && (values.Length > 0 || showUnifiedDatesSearch);
+            if (values.Length == 0 && !showMap && !showUnifiedDates) continue;
             var section=new Expander{Header=category,IsExpanded=!collapsed.Contains(category)||query.Length>0,Margin=new Thickness(0,8,0,4),FontWeight=FontWeights.SemiBold};
             section.Expanded+=(_,_)=>collapsed.Remove(category);section.Collapsed+=(_,_)=>collapsed.Add(category);
             var panel=new StackPanel{Margin=new Thickness(0,8,0,4),IsEnabled=!locked};
@@ -177,38 +183,55 @@ internal sealed class Inspector : DockPanel
                 var label = locations.Length == 0 ? "Set location on map…" : "Change location on map…";
                 panel.Children.Add(UI.Button(label, () => MapRequested?.Invoke(locations)));
             }
-            foreach(var f in values)
+            if (showUnifiedDates)
             {
-                var row=new Grid{Margin=new Thickness(0,5,0,5)};row.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(1,GridUnitType.Star)});row.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(1.3,GridUnitType.Star)});
-                var label=UI.Muted(Metadata.Readable(f.Name));label.ToolTip=f.Tag;label.VerticalAlignment=VerticalAlignment.Top;label.Margin=new Thickness(0,7,10,0);row.Children.Add(label);
-                row.Background = Brushes.Transparent;
-                row.ContextMenu = tagMenu;
-                row.ContextMenuOpening += (_, _) => PopulateTagMenu(f);
-                var valuePanel=new StackPanel();Grid.SetColumn(valuePanel,1);row.Children.Add(valuePanel);
-                if(Editing&&f.WriteTag is not null)
+                RenderUnifiedDates(panel, query.Length > 0, values.Length);
+            }
+            if (!showUnifiedDates || showAdvancedDates || query.Length > 0)
+            {
+                var nameCounts = values.GroupBy(v => v.Name, StringComparer.OrdinalIgnoreCase).ToDictionary(g => g.Key, g => g.Count(), StringComparer.OrdinalIgnoreCase);
+                foreach(var f in values)
                 {
-                    var underlying=fields.FirstOrDefault(x=>x.Tag==f.WriteTag)??f;
-                    var (draft,mixedDrafts)=DraftValue?.Invoke(f.WriteTag)??default;
-                    var box=UI.Input("Edit "+Metadata.Readable(f.Name),draft??(underlying.Mixed||mixedDrafts?"":underlying.Value));
-                    box.FontSize=12;box.FontWeight=FontWeights.Normal;box.ToolTip=$"Writes {f.WriteTag} to {paths.Length} selected files. Empty means remove.";
-                    var hint=UI.Muted(mixedDrafts?"Pending edits differ":draft is not null?"Unsaved":underlying.Mixed?"Multiple values":box.Text.Length==0?"Not set · enter a value":"",10);
-                    if(mixedDrafts||underlying.Mixed&&draft is null)
-                        UI.SetStatusText(hint,hint.Text,UI.Orange);
-                    hint.Visibility=hint.Text.Length==0?Visibility.Collapsed:Visibility.Visible;
-                    var displayedValue=box.Text;
-                    box.TextChanged+=(_,_)=>{if(box.Text==displayedValue)return;displayedValue=box.Text;Stage?.Invoke(f.WriteTag,box.Text);UI.SetStatusText(hint,"Unsaved",null);hint.Visibility=Visibility.Visible;};
-                    valuePanel.Children.Add(box);valuePanel.Children.Add(hint);
-                    if(f.Group=="Composite")valuePanel.Children.Add(UI.Muted("Edits "+Metadata.Readable(f.WriteTag.Split(':').Last()),9));
+                    var row=new Grid{Margin=new Thickness(0,5,0,5)};row.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(1,GridUnitType.Star)});row.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(1.3,GridUnitType.Star)});
+                    var labelPanel=new StackPanel{Margin=new Thickness(0,7,10,0),VerticalAlignment=VerticalAlignment.Top};
+                    var label=UI.Muted(Metadata.Readable(f.Name));label.ToolTip=f.Tag;
+                    labelPanel.Children.Add(label);
+                    if(nameCounts.GetValueOrDefault(f.Name) > 1 && f.Group.Length > 0)
+                    {
+                        var sub=UI.Muted(UnifiedDateSupport.ReadableGroup(f.Group),9.5);
+                        sub.Opacity=0.5;
+                        labelPanel.Children.Add(sub);
+                    }
+                    row.Children.Add(labelPanel);
+                    row.Background = Brushes.Transparent;
+                    row.ContextMenu = tagMenu;
+                    row.ContextMenuOpening += (_, _) => PopulateTagMenu(f);
+                    var valuePanel=new StackPanel();Grid.SetColumn(valuePanel,1);row.Children.Add(valuePanel);
+                    if(Editing&&f.WriteTag is not null)
+                    {
+                        var underlying=fields.FirstOrDefault(x=>x.Tag==f.WriteTag)??f;
+                        var (draft,mixedDrafts)=DraftValue?.Invoke(f.WriteTag)??default;
+                        var box=UI.Input("Edit "+Metadata.Readable(f.Name),draft??(underlying.Mixed||mixedDrafts?"":underlying.Value));
+                        box.FontSize=12;box.FontWeight=FontWeights.Normal;box.ToolTip=$"Writes {f.WriteTag} to {paths.Length} selected files. Empty means remove.";
+                        var hint=UI.Muted(mixedDrafts?"Pending edits differ":draft is not null?"Unsaved":underlying.Mixed?"Multiple values":box.Text.Length==0?"Not set · enter a value":"",10);
+                        if(mixedDrafts||underlying.Mixed&&draft is null)
+                            UI.SetStatusText(hint,hint.Text,UI.Orange);
+                        hint.Visibility=hint.Text.Length==0?Visibility.Collapsed:Visibility.Visible;
+                        var displayedValue=box.Text;
+                        box.TextChanged+=(_,_)=>{if(box.Text==displayedValue)return;displayedValue=box.Text;Stage?.Invoke(f.WriteTag,box.Text);UI.SetStatusText(hint,"Unsaved",null);hint.Visibility=Visibility.Visible;};
+                        valuePanel.Children.Add(box);valuePanel.Children.Add(hint);
+                        if(f.Group=="Composite")valuePanel.Children.Add(UI.Muted("Edits "+Metadata.Readable(f.WriteTag.Split(':').Last()),9));
+                    }
+                    else
+                    {
+                        var value=UI.Text(f.Display);
+                        if(f.Mixed)UI.SetStatusText(value,f.Display,UI.Orange);
+                        valuePanel.Children.Add(value);
+                        if(paths.Length==1&&f.Different&&f.Reference is not null)valuePanel.Children.Add(UI.Muted("Other pane: "+f.Reference,10));
+                        if(Editing)valuePanel.Children.Add(UI.Muted(f.Group=="Composite"?"Calculated · read-only":"Read-only",9));
+                    }
+                    panel.Children.Add(row);panel.Children.Add(new Border{Height=1,Background=UI.Subtle});
                 }
-                else
-                {
-                    var value=UI.Text(f.Display);
-                    if(f.Mixed)UI.SetStatusText(value,f.Display,UI.Orange);
-                    valuePanel.Children.Add(value);
-                    if(paths.Length==1&&f.Different&&f.Reference is not null)valuePanel.Children.Add(UI.Muted("Other pane: "+f.Reference,10));
-                    if(Editing)valuePanel.Children.Add(UI.Muted(f.Group=="Composite"?"Calculated · read-only":"Read-only",9));
-                }
-                panel.Children.Add(row);panel.Children.Add(new Border{Height=1,Background=UI.Subtle});
             }
             section.Content=panel;groups.Children.Add(section);
         }
@@ -219,6 +242,236 @@ internal sealed class Inspector : DockPanel
             sectionJump.SelectedIndex=0;
             sectionJump.Visibility=names.Length>0?Visibility.Visible:Visibility.Collapsed;
             sectionJump.ToolTip="Jump to section";
+        }
+    }
+
+    private void RenderUnifiedDates(StackPanel panel, bool searchActive, int advancedCount)
+    {
+        var summary = GetUnifiedDateSummary?.Invoke() ?? new UnifiedDateSummary("", false, "", "", false, false, false, false, false, false, false, true, UnifiedDateSupport.StandardOffsets);
+        bool advancedOpen = showAdvancedDates || searchActive;
+
+        // 1. Unified Date & Time row with disclosure arrow for Advanced options
+        var dateRow = new Grid { Margin = new Thickness(0, 5, 0, 5) };
+        dateRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        dateRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.3, GridUnitType.Star) });
+
+        var togglePanel = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        if (advancedCount > 0)
+        {
+            togglePanel.Children.Add(new TextBlock
+            {
+                Text = advancedOpen ? "\uE70D" : "\uE76C",
+                FontFamily = UI.IconFont,
+                FontSize = 9,
+                Margin = new Thickness(0, 1, 6, 0),
+                Opacity = 0.7,
+                VerticalAlignment = VerticalAlignment.Center
+            });
+        }
+        togglePanel.Children.Add(UI.Muted("Date & Time"));
+        var dateToggle = new Button
+        {
+            Content = togglePanel,
+            Background = Brushes.Transparent,
+            BorderThickness = new Thickness(0),
+            Padding = new Thickness(0, 4, 4, 4),
+            HorizontalAlignment = HorizontalAlignment.Left,
+            HorizontalContentAlignment = HorizontalAlignment.Left,
+            VerticalAlignment = VerticalAlignment.Top,
+            Margin = new Thickness(0, 3, 10, 0),
+            Cursor = advancedCount > 0 ? System.Windows.Input.Cursors.Hand : System.Windows.Input.Cursors.Arrow,
+            ToolTip = advancedCount > 0 ? $"Show or hide {advancedCount} individual date tags" : "Unified capture date and time"
+        };
+        if (advancedCount > 0 && !searchActive)
+            dateToggle.Click += (_, _) => { showAdvancedDates = !showAdvancedDates; Render(); };
+        dateRow.Children.Add(dateToggle);
+
+        var dateValuePanel = new StackPanel();
+        Grid.SetColumn(dateValuePanel, 1);
+        dateRow.Children.Add(dateValuePanel);
+        if (Editing)
+        {
+            var box = UI.Input("Edit Date & Time", summary.ClockMixed ? "" : summary.Clock);
+            box.FontSize = 12;
+            box.FontWeight = FontWeights.Normal;
+            box.ToolTip = "Applies to all capture, creation, and modification date tags when you choose Save Changes. Format: YYYY:MM:DD HH:MM:SS.";
+            var hint = UI.Muted(
+                summary.PendingDate ? "Unsaved" :
+                summary.ClockMixed ? "Multiple values" :
+                summary.Clock.Length == 0 ? "YYYY:MM:DD HH:MM:SS" : "", 10);
+            if (summary.ClockMixed && !summary.PendingDate)
+                UI.SetStatusText(hint, hint.Text, UI.Orange);
+            hint.Visibility = hint.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+            var displayedValue = box.Text;
+            box.TextChanged += (_, _) =>
+            {
+                if (box.Text == displayedValue) return;
+                displayedValue = box.Text;
+                var trimmed = box.Text.Trim();
+                if (trimmed.Length == 0)
+                {
+                    if (summary.Clock.Length > 0 || summary.ClockMixed || summary.PendingDate)
+                    {
+                        StageUnifiedDate?.Invoke("");
+                        UI.SetStatusText(hint, "Unsaved", null);
+                    }
+                    else
+                    {
+                        UI.SetStatusText(hint, "YYYY:MM:DD HH:MM:SS", null);
+                    }
+                    hint.Visibility = Visibility.Visible;
+                }
+                else if (UnifiedDateSupport.NormalizeClock(trimmed) is { } normalized && StageUnifiedDate?.Invoke(normalized) == true)
+                {
+                    UI.SetStatusText(hint, "Unsaved", null);
+                    hint.Visibility = Visibility.Visible;
+                }
+                else
+                {
+                    UI.SetStatusText(hint, "Use YYYY:MM:DD HH:MM:SS", UI.Orange);
+                    hint.Visibility = Visibility.Visible;
+                }
+            };
+            dateValuePanel.Children.Add(box);
+            dateValuePanel.Children.Add(hint);
+        }
+        else
+        {
+            var value = UI.Text(summary.ClockMixed ? "Multiple values" : summary.Clock.Length == 0 ? "Not set" : summary.Clock);
+            if (summary.ClockMixed) UI.SetStatusText(value, value.Text, UI.Orange);
+            dateValuePanel.Children.Add(value);
+        }
+        panel.Children.Add(dateRow);
+        panel.Children.Add(new Border { Height = 1, Background = UI.Subtle });
+
+        // 2. Time Zone row
+        var zoneRow = new Grid { Margin = new Thickness(0, 5, 0, 5) };
+        zoneRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        zoneRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.3, GridUnitType.Star) });
+        var zoneLabel = UI.Muted("Time Zone");
+        zoneLabel.ToolTip = "Sets the camera UTC offset without changing the displayed clock time.";
+        zoneLabel.VerticalAlignment = VerticalAlignment.Center;
+        zoneLabel.Margin = new Thickness(0, 0, 10, 0);
+        zoneRow.Children.Add(zoneLabel);
+
+        var zoneValuePanel = new StackPanel();
+        Grid.SetColumn(zoneValuePanel, 1);
+        zoneRow.Children.Add(zoneValuePanel);
+        if (Editing)
+        {
+            var combo = new ComboBox { MinHeight = 30, FontSize = 12, FontWeight = FontWeights.Normal };
+            System.Windows.Automation.AutomationProperties.SetName(combo, "Time Zone");
+            combo.ToolTip = "Sets the camera UTC offset without changing the displayed clock time.";
+            var choices = new List<(string Tag, string Label)>();
+            if (summary.OffsetMixed) choices.Add(("__mixed__", "Multiple values"));
+            choices.Add(("", "Not set"));
+            foreach (var offset in summary.AllOffsets) choices.Add((offset, "UTC" + offset));
+            combo.ItemsSource = choices.Select(c => c.Label).ToArray();
+            var selectedTag = summary.OffsetMixed ? "__mixed__" : summary.BaseOffset;
+            combo.SelectedIndex = Math.Max(0, choices.FindIndex(c => c.Tag == selectedTag));
+            combo.SelectionChanged += (_, _) =>
+            {
+                if (combo.SelectedIndex < 0 || combo.SelectedIndex >= choices.Count) return;
+                var picked = choices[combo.SelectedIndex].Tag;
+                if (picked == "__mixed__") return;
+                StageUnifiedTimeZone?.Invoke(picked, picked.Length > 0 && summary.Dst);
+                Render();
+            };
+            zoneValuePanel.Children.Add(combo);
+            if (summary.OffsetMixed)
+            {
+                var hint = UI.Muted("", 10);
+                UI.SetStatusText(hint, "Multiple values", UI.Orange);
+                zoneValuePanel.Children.Add(hint);
+            }
+            else if (summary.HasVideoWithoutDate && summary.EffectiveOffset.Length > 0)
+            {
+                var hint = UI.Muted("", 10);
+                UI.SetStatusText(hint, "Enter Date & Time to save to video", UI.Orange);
+                zoneValuePanel.Children.Add(hint);
+            }
+            else if (summary.Dst && summary.EffectiveOffset.Length > 0)
+            {
+                zoneValuePanel.Children.Add(UI.Muted($"Writes {summary.EffectiveOffset} (with DST)", 10));
+            }
+            else if (summary.PendingZone)
+            {
+                zoneValuePanel.Children.Add(UI.Muted("Unsaved", 10));
+            }
+        }
+        else
+        {
+            var text = summary.OffsetMixed ? "Multiple values" : summary.EffectiveOffset.Length == 0 ? "Not set" : "UTC" + summary.EffectiveOffset;
+            var value = UI.Text(text);
+            if (summary.OffsetMixed) UI.SetStatusText(value, text, UI.Orange);
+            zoneValuePanel.Children.Add(value);
+        }
+        panel.Children.Add(zoneRow);
+        panel.Children.Add(new Border { Height = 1, Background = UI.Subtle });
+
+        // 3. Daylight Saving row
+        var dstRow = new Grid { Margin = new Thickness(0, 5, 0, 5) };
+        dstRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        dstRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.3, GridUnitType.Star) });
+        var dstLabelPanel = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 10, 0) };
+        dstLabelPanel.Children.Add(UI.Muted("Daylight Saving"));
+        if (!summary.DstMixed && summary.Dst && summary.EffectiveOffset.Length > 0)
+        {
+            var sub = UI.Muted($"+1h · {summary.EffectiveOffset}", 9.5);
+            sub.Opacity = 0.5;
+            dstLabelPanel.Children.Add(sub);
+        }
+        dstRow.Children.Add(dstLabelPanel);
+
+        var dstValuePanel = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+        Grid.SetColumn(dstValuePanel, 1);
+        dstRow.Children.Add(dstValuePanel);
+        if (Editing)
+        {
+            var check = new CheckBox
+            {
+                Content = "+1h",
+                IsChecked = summary.Dst,
+                IsEnabled = summary.CanEnableDst,
+                FontSize = 12,
+                FontWeight = FontWeights.Normal,
+                ToolTip = "Adds +1:00 to the UTC offset and updates camera MakerNote DST tags if present."
+            };
+            check.Checked += (_, _) =>
+            {
+                StageUnifiedTimeZone?.Invoke(summary.OffsetMixed ? "+00:00" : summary.BaseOffset, true);
+                Render();
+            };
+            check.Unchecked += (_, _) =>
+            {
+                StageUnifiedTimeZone?.Invoke(summary.OffsetMixed ? "+00:00" : summary.BaseOffset, false);
+                Render();
+            };
+            dstValuePanel.Children.Add(check);
+            if (summary.DstMixed)
+            {
+                var hint = UI.Muted("", 10);
+                UI.SetStatusText(hint, "Multiple values", UI.Orange);
+                dstValuePanel.Children.Add(hint);
+            }
+        }
+        else
+        {
+            var text = summary.DstMixed ? "Multiple values" : summary.Dst ? "On (+1h)" : "Off";
+            var value = UI.Text(text);
+            if (summary.DstMixed) UI.SetStatusText(value, text, UI.Orange);
+            dstValuePanel.Children.Add(value);
+        }
+        panel.Children.Add(dstRow);
+        panel.Children.Add(new Border { Height = 1, Background = UI.Subtle });
+
+        if (advancedOpen && advancedCount > 0)
+        {
+            var header = UI.Muted($"ADVANCED OPTIONS ({advancedCount})", 10);
+            header.FontWeight = FontWeights.SemiBold;
+            header.Margin = new Thickness(0, 10, 0, 4);
+            panel.Children.Add(header);
+            panel.Children.Add(new Border { Height = 1, Background = UI.Subtle });
         }
     }
 
