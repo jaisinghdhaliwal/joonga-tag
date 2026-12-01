@@ -273,10 +273,11 @@ in `macos/Sources/UnifiedDates.swift` and `windows/MetadataTransfer.Core/Unified
   toolchain (`Assets.car`, ExifTool `13.64`, strict `codesign`), 29 native
   Swift unit + ExifTool round-trip checks across JPEG, PNG, and MP4 (including
   `Keys:CreationDate` + UTC QuickTime/Track conversion and offset clearing),
-  and offscreen dark/light inspector snapshots. Windows `.cs` changes and new
-  `MetadataTransfer.Tests` checks could not be compiled or run locally because
-  `dotnet` is not installed on this Mac; Windows CI and native desktop
-  interaction QA remain open.
+  and offscreen dark/light inspector snapshots. GitHub Actions CI passed on
+  both macOS and Windows (`26967e0`: runs `46743354357` and `46743354438`;
+  `v0.9.6` commit `6e9c0e3`: runs `46744245922` and `46744246527`, including
+  new `MetadataTransfer.Tests` checks, UI `--smoke-test`, and installer silent
+  install/uninstall verification). Interactive desktop GUI QA remains open.
 
 ### Current state (2026-11-30)
 
@@ -566,38 +567,39 @@ no separate login, use the existing Git credential helper to supply
 Read access to the current release and repository push permission were
 verified with this setup on 2026-11-25.
 
-Current public version: **0.9.5** (`v0.9.5`, commit
-`19f15911bbd3dce17175f90dc94be932d6986a6d`). The release page is:
-<https://github.com/jaisinghdhaliwal/joonga-tag/releases/tag/v0.9.5>
+Current public version: **0.9.6** (`v0.9.6`, commit
+`6e9c0e38b4558ce8159066e23c52443cb6bf0279`). The release page is:
+<https://github.com/jaisinghdhaliwal/joonga-tag/releases/tag/v0.9.6>
 
 Published assets for that release (all built from commit
-`19f15911bbd3dce17175f90dc94be932d6986a6d`):
+`6e9c0e38b4558ce8159066e23c52443cb6bf0279`):
 
-- `Joonga-Tag-0.9.5-Windows-x64-Setup.exe`: self-contained Windows 11
-  x64 Fluent Setup wizard from CI run `45836658479` (installer `--smoke-test`
+- `Joonga-Tag-0.9.6-Windows-x64-Setup.exe`: self-contained Windows 11
+  x64 Fluent Setup wizard from CI run `46744246527` (installer `--smoke-test`
   and silent install/uninstall verification passed on CI).
-- `Joonga-Tag-0.9.5-Windows-arm64-Setup.exe`: self-contained Windows 11
-  ARM64 Fluent Setup wizard from CI run `45836658479`.
-- `Joonga-Tag-0.9.5-Windows-x64.zip`: self-contained Windows 11 x64
-  portable build from CI run `45836658479` (core tests + `--smoke-test` UI
+- `Joonga-Tag-0.9.6-Windows-arm64-Setup.exe`: self-contained Windows 11
+  ARM64 Fluent Setup wizard from CI run `46744246527`.
+- `Joonga-Tag-0.9.6-Windows-x64.zip`: self-contained Windows 11 x64
+  portable build from CI run `46744246527` (core tests + `--smoke-test` UI
   check passed on CI).
-- `Joonga-Tag-0.9.5-Windows-arm64.zip`: self-contained Windows 11 ARM64
-  portable build from CI run `45836658479` (core tests passed on CI).
-- `Joonga-Tag-0.9.5-macOS.dmg`: universal (`arm64` + `x86_64`)
+- `Joonga-Tag-0.9.6-Windows-arm64.zip`: self-contained Windows 11 ARM64
+  portable build from CI run `46744246527` (core tests passed on CI).
+- `Joonga-Tag-0.9.6-macOS.dmg`: universal (`arm64` + `x86_64`)
   drag-to-install DMG containing `Joonga Tag.app` plus an Applications
-  shortcut.
-- `Joonga-Tag-0.9.5-macOS.zip`: universal (`arm64` + `x86_64`) portable
-  app bundle archive.
+  shortcut, packaged from CI run `46744245922`.
+- `Joonga-Tag-0.9.6-macOS.zip`: universal (`arm64` + `x86_64`) portable
+  app bundle archive from CI run `46744245922`.
 - `SHA256SUMS.txt`: SHA-256 checksums for all release archives.
 
-Validation status for `v0.9.5`: macOS `bash macos/build.command`, `Assets.car`,
-bundled ExifTool `13.64`, `lipo -archs` (`x86_64` + `arm64`), strict
-`codesign`, `CFBundleShortVersionString` `0.9.5`, DMG mount/contents/codesign
-check via `hdiutil attach`, and `shasum -a 256 -c SHA256SUMS.txt` all passed,
-along with macOS (`45836658317`) and Windows (`45836658479`) CI workflows.
-Interactive macOS GUI visual QA and manual Windows 11 desktop QA (including
-interactive UAC `Program Files` install/uninstall, interactive updater
-restart, Mica, Shell thumbnails, and WebView2) remain open.
+Validation status for `v0.9.6`: macOS CI (`46744245922`) and Windows CI
+(`46744246527`) passed; extracted `Joonga-Tag-0.9.6-macOS.zip` and mounted
+`Joonga-Tag-0.9.6-macOS.dmg` verified `CFBundleShortVersionString` `0.9.6`,
+`NSAccentColorName` `JoongaAccent`, non-empty `Assets.car`, bundled ExifTool
+`13.64`, `lipo -archs` (`x86_64` + `arm64`), strict `codesign`, `Applications`
+symlink, and `shasum -a 256 -c SHA256SUMS.txt`. Interactive macOS GUI visual
+QA and manual Windows 11 desktop QA (including interactive UAC `Program Files`
+install/uninstall, interactive updater restart, Mica, Shell thumbnails, and
+WebView2) remain open.
 
 The repository CI produces portable Windows ZIPs, Windows `Setup.exe`
 installers, and the macOS portable ZIP; DMG packaging and GitHub Release
