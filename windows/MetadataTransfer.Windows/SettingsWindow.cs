@@ -87,6 +87,23 @@ internal sealed class SettingsWindow : Window
         AddSection("Workspace", UI.Muted("Default exports folder"), folderPath,
             UI.Horizontal(chooseFolder, openFolder, clearFolder), showPreview);
 
+        var main = (MainWindow)owner;
+        var access = new CheckBox { Content = "Allow local AI access for this session", IsChecked = main.McpEnabled };
+        access.Checked += (_, _) =>
+        {
+            try { main.EnableMcp(); }
+            catch (Exception error) { access.IsChecked = false; UI.Dialog(this, error.Message, "Could not enable AI access"); }
+        };
+        access.Unchecked += (_, _) => main.DisableMcp();
+        var config = UI.Button("Copy MCP configuration", () =>
+        {
+            var script = Path.Combine(AppContext.BaseDirectory, "joonga_tag.py");
+            Clipboard.SetText(System.Text.Json.JsonSerializer.Serialize(new { mcpServers = new Dictionary<string,object> {
+                ["joonga-tag"] = new { command = "uv", args = new[] { "run", "--script", script } }
+            } }, new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
+        });
+        AddSection("AI access", access, UI.Muted("Requires uv. Assistants can inspect loaded files, switch workspaces and stage edits for review."), config);
+
         var exifPath = UI.Input("Full path to ExifTool executable");
         var toolStatus = UI.Muted("");
         var chooseTool = UI.Button("Choose…", () => {});

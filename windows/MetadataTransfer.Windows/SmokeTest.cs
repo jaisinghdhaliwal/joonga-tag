@@ -25,6 +25,7 @@ internal static class SmokeTest
             await main.LoadSmokeAsync(originals,exports);await main.Dispatcher.InvokeAsync(()=>{},DispatcherPriority.ApplicationIdle);Capture(main,"workspace.png");
             main.ThemeMode=ThemeMode.Light;main.UpdateLayout();Capture(main,"workspace-light.png");main.ThemeMode=ThemeMode.Dark;main.UpdateLayout();Capture(main,"workspace-dark.png");
             await main.CheckMediaWorkspaceAsync(originals);
+            await main.CheckMcpAsync();
             await main.Dispatcher.InvokeAsync(()=>{},DispatcherPriority.ApplicationIdle);
             Capture(main,"metadata.png");
             var store=new WorkflowStore(Path.Combine(temp,"Workflows.json"));store.Save([new("test","Camera details","My Presets",["-Make=Sony","-Model=ILCE-7C"])]);
@@ -39,5 +40,61 @@ internal static class SmokeTest
     {
         window.UpdateLayout();var bitmap=new RenderTargetBitmap((int)Math.Ceiling(window.ActualWidth),(int)Math.Ceiling(window.ActualHeight),96,96,PixelFormats.Pbgra32);bitmap.Render(window);
         var encoder=new PngBitmapEncoder();encoder.Frames.Add(BitmapFrame.Create(bitmap));using var stream=File.Create(Path.Combine(Output,name));encoder.Save(stream);
+    }
+}
+
+public sealed partial class MainWindow
+{
+    internal async Task CheckMcpAsync()
+    {
+        var path = mediaItems.Single().Path;
+        var before = await File.ReadAllBytesAsync(path);
+        EnableMcp();
+        try
+        {
+            using var descriptor = System.Text.Json.JsonDocument.Parse(await File.ReadAllTextAsync(McpDescriptor));
+            var token = descriptor.RootElement.GetProperty("token").GetString()!;
+            var port = descriptor.RootElement.GetProperty("port").GetInt32();
+            async Task<System.Text.Json.JsonElement> Call(string tool, object arguments)
+            {
+                var payload = System.Text.Json.JsonSerializer.SerializeToNode(arguments)!.AsObject();
+                payload["token"] = token;
+                payload["tool"] = tool;
+                var data = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(payload);
+                var header = new byte[4];
+                System.Buffers.Binary.BinaryPrimitives.WriteInt32BigEndian(header, data.Length);
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+                using var client = new System.Net.Sockets.TcpClient();
+                await client.ConnectAsync(System.Net.IPAddress.Loopback, port, timeout.Token);
+                var stream = client.GetStream();
+                await stream.WriteAsync(header, timeout.Token);
+                await stream.WriteAsync(data, timeout.Token);
+                using var result = await System.Text.Json.JsonDocument.ParseAsync(stream, cancellationToken: timeout.Token);
+                return result.RootElement.Clone();
+            }
+
+            var workspace = await Call("workspace", new { offset = 0, limit = 1 });
+            if (workspace.GetProperty("result").GetProperty("files")[0].GetProperty("path").GetString() != path)
+                throw new InvalidDataException("MCP workspace did not return the loaded file.");
+            var invalid = await Call("stage", new { paths = new[] { path, "missing" }, field = "title", value = "Partial" });
+            if (!invalid.TryGetProperty("error", out _) || drafts.ContainsKey(path))
+                throw new InvalidDataException("MCP staged a partial batch.");
+            await Call("stage", new { paths = new[] { path }, field = "title", value = "Fixture" });
+            await Call("location", new { paths = new[] { path }, latitude = 12, longitude = -3 });
+            var metadata = (await Call("metadata", new { path })).GetProperty("result");
+            var after = await File.ReadAllBytesAsync(path);
+            if (metadata.GetProperty("staged").GetProperty("XMP-dc:Title").GetString() != "Fixture" ||
+                metadata.GetProperty("stagedLocation").GetProperty("longitude").GetDouble() != -3 ||
+                !before.SequenceEqual(after))
+                throw new InvalidDataException("MCP staging failed readback or changed the media.");
+        }
+        finally
+        {
+            DisableMcp();
+            drafts.Remove(path);
+            locationDrafts.Remove(path);
+            UpdatePending();
+        }
+        if (File.Exists(McpDescriptor)) throw new IOException("MCP session descriptor remained after disable.");
     }
 }

@@ -8,6 +8,7 @@
   <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
  </PropertyGroup>
  <ItemGroup><ProjectReference Include="../MetadataTransfer.Core/MetadataTransfer.Core.csproj"/><PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4314.35"/></ItemGroup>
+ <ItemGroup><Content Include="../../mcp/joonga_tag.py" Link="joonga_tag.py" CopyToOutputDirectory="PreserveNewest"/></ItemGroup>
  <ItemGroup><Resource Include="Assets/AppIcon.ico"/></ItemGroup>
  <ItemGroup><Content Include="Assets/Map/**/*" CopyToOutputDirectory="PreserveNewest"/></ItemGroup>
  <ItemGroup><Content Include="../MetadataTransfer.Tests/Fixtures/*" Link="SmokeFixtures/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest"/></ItemGroup>

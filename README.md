@@ -26,6 +26,8 @@ Right-click a tag in the inspector to copy, compare, paste or pin it.
 On macOS, **File → Import from Photos** copies selected media into a folder
 you choose and opens those copies for editing.
 
+Connect a local AI assistant through **Settings → AI access** to inspect open files, switch workspaces, or stage metadata and GPS edits. [MCP setup and tools](docs/mcp.md)
+
 Joonga Tag was previously called Joonga Metadata. On first launch it copies
 existing settings and presets into the new app’s storage. **About Joonga Tag**
 can check GitHub for newer releases and install verified updates.

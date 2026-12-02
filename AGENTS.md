@@ -252,6 +252,29 @@ in `macos/Sources/UnifiedDates.swift` and `windows/MetadataTransfer.Core/Unified
 | Windows x64 | `.\\windows\\Build.ps1 -Runtime win-x64` | Build verifies ExifTool, publishes self-contained app and runs core tests. |
 | Windows ARM64 | `.\\windows\\Build.ps1 -Runtime win-arm64` | Same core checks; confirm native visual/runtime behaviour on ARM hardware. |
 
+### Current state (2026-12-02)
+
+- The optional MCP server in `mcp/joonga_tag.py` ships as `joonga_tag.py`
+  inside macOS bundle resources and beside the Windows executable. Settings →
+  AI access copies a stdio configuration for uv and opts the current running
+  instance in for one session. Configuration and examples are in
+  [MCP setup](docs/mcp.md).
+- The official Python MCP SDK handles protocol negotiation. The adapter sends
+  bounded length-prefixed JSON over authenticated IPv4 loopback to the live
+  native workspace. Each enable creates a fresh endpoint and token. The local
+  descriptor lives in the Joonga Tag user cache on macOS and local app data
+  on Windows. Keep tokens out of settings, logs and source control.
+- Tools list workspace files with pagination, read cached tags and drafts,
+  switch modes and stage descriptive XMP or GPS values on explicitly named
+  loaded media. Validate the whole target list before staging. Save Changes
+  in the desktop app commits edits.
+- The official MCP client exercised all five tools against the macOS native
+  bridge with a disposable fixture, including access revocation, invalid
+  credentials, paging, atomic batch rejection and unchanged media bytes.
+  The universal Mac build used macOS SDK 26.5. Windows x64 and ARM64
+  cross-builds and 64 core checks passed. Windows CI includes a native bridge
+  smoke test; an interactive Windows MCP client session remains unverified.
+
 ### Current state (2026-12-01)
 
 - Redesigned the **Dates & Times** inspector section on both macOS and Windows
@@ -278,6 +301,7 @@ in `macos/Sources/UnifiedDates.swift` and `windows/MetadataTransfer.Core/Unified
   `v0.9.6` commit `6e9c0e3`: runs `46744245922` and `46744246527`, including
   new `MetadataTransfer.Tests` checks, UI `--smoke-test`, and installer silent
   install/uninstall verification). Interactive desktop GUI QA remains open.
+
 
 ### Current state (2026-11-30)
 

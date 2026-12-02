@@ -14,6 +14,8 @@ resources="$app/Contents/Resources"
 deployment_target="$(/usr/bin/plutil -extract LSMinimumSystemVersion raw Info.plist)"
 mkdir -p build/cache "$app/Contents/MacOS" "$resources"
 
+cp ../mcp/joonga_tag.py "$resources/joonga_tag.py"
+
 for architecture in arm64 x86_64; do
     swiftc -target "${architecture}-apple-macos${deployment_target}" -module-cache-path "build/cache/$architecture" \
         Sources/*.swift -o "build/Joonga Tag.$architecture"

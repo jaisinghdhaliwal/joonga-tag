@@ -17,7 +17,7 @@ enum JoongaTagUninstaller {
         let paths = [bundle.path, JoongaTagStorage.folder.path] + [
             "Preferences/\(domain).plist", "Caches/\(domain)", "HTTPStorages/\(domain)",
             "HTTPStorages/\(domain).binarycookies", "Saved Application State/\(domain).savedState",
-            "WebKit/\(domain)"
+            "WebKit/\(domain)", "Caches/Joonga Tag"
         ].map { library.appendingPathComponent($0).path }
         let helper = Process()
         helper.executableURL = URL(fileURLWithPath: "/bin/sh")

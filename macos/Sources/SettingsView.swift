@@ -336,6 +336,7 @@ struct SettingsView: View {
                         Button("Open Library Folder") { library.openWorkflowDirectory() }
                     }
                 }
+                MCPSettings(library: library, access: library.mcpAccess)
                 Section("Uninstall") {
                     Button("Uninstall Joonga Tag…", role: .destructive) { confirmingUninstall = true }
                         .disabled(library.busy || library.mediaLoading || !library.pendingPaths.isEmpty)

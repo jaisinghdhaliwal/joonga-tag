@@ -100,7 +100,7 @@ public sealed partial class MainWindow : Window
             if (!uninstalling) { settings.Width=RestoreBounds.Width;settings.Height=RestoreBounds.Height;SaveSettings(); }
         };
         SetMode(WorkspaceMode.Metadata);UpdateControls();
-        Closed+=(_,_)=>mapPane?.Dispose();
+        Closed+=(_,_)=>{DisableMcp();mapPane?.Dispose();};
         Loaded+=(_,_)=>
         {
             if(settingsError is not null)status.Text="Settings could not be loaded: "+settingsError;

@@ -569,9 +569,10 @@ public sealed partial class MainWindow
         else status.Text="Clipboard has no valid latitude and longitude.";
     }
 
-    private void StageLocation(double latitude,double longitude)
+    private void StageLocation(double latitude,double longitude) => StageLocation(SelectedPaths, latitude, longitude);
+
+    private void StageLocation(string[] paths, double latitude, double longitude)
     {
-        var paths=SelectedPaths;
         if(busy||exif is null||paths.Length==0||!(latitude is >= -90 and <= 90&&longitude is >= -180 and <= 180))return;
         foreach(var path in paths)locationDrafts[path]=new GeoPoint(path,latitude,longitude);
         status.Text=$"Location staged for {paths.Length} files";

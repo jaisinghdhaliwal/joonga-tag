@@ -15,6 +15,7 @@ final class Library: ObservableObject {
    onModeChanged?(mode)
   }
  }
+ let mcpAccess = MCPAccess()
  var onModeChanged: ((WorkspaceMode) -> Void)?
  var mediaItemsVersion = 0
  var pendingVersion = 0
@@ -906,6 +907,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSToolbarDel
  private var workspaceClosed = false
  private var uninstalling = false
  var window:NSWindow!
+ func applicationWillTerminate(_ notification: Notification) { library.mcpAccess.stop() }
  func applicationShouldTerminateAfterLastWindowClosed(_ sender:NSApplication)->Bool { true }
  func windowShouldClose(_ sender: NSWindow) -> Bool {
   sender.attachedSheet == nil && confirmClose()
