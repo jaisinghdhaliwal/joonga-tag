@@ -271,9 +271,11 @@ in `macos/Sources/UnifiedDates.swift` and `windows/MetadataTransfer.Core/Unified
 - The official MCP client exercised all five tools against the macOS native
   bridge with a disposable fixture, including access revocation, invalid
   credentials, paging, atomic batch rejection and unchanged media bytes.
-  The universal Mac build used macOS SDK 26.5. Windows x64 and ARM64
-  cross-builds and 64 core checks passed. Windows CI includes a native bridge
-  smoke test; an interactive Windows MCP client session remains unverified.
+  Verified again after integrating the 0.9.6 dates editor. All 76 core checks
+  passed. Commit `606494e` passed macOS CI (run `46860405630`) and Windows CI
+  (run `46860405627`), including x64 native bridge staging, readback and
+  unchanged-media checks, x64 installer smoke tests, and the ARM64 build.
+  A third-party Windows MCP client and native ARM64 runtime remain untested.
 
 ### Current state (2026-12-01)
 
