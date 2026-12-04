@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 import QuickLookThumbnailing
 
@@ -883,15 +884,6 @@ struct Workspace:View {
    .sheet(isPresented: $library.showWorkflows) { WorkflowView(library:library) }.sheet(isPresented:Binding(get:{library.report != nil && !library.showWorkflows && !library.showSettings && !library.showPhotosImport},set:{if !$0{library.report=nil}})) { OperationResults(library:library) }
  }
 }
-private struct WorkspaceSwitcher: View {
- @ObservedObject var library: Library
- var body: some View {
-  AccentSegments(label: "Workspace mode", options: WorkspaceMode.allCases.map { ($0, $0.rawValue) },
-                 selection: $library.mode, inToolbar: true)
-   .fixedSize()
-   .disabled(library.busy)
- }
-}
 final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSToolbarDelegate, NSToolbarItemValidation, NSMenuItemValidation, NSMenuDelegate {
  #if VISUAL_REVIEW
  let library=Library(workflowFile:FileManager.default.temporaryDirectory.appendingPathComponent("MetadataTransfer-Review-" + UUID().uuidString + "/Workflows.json"))
@@ -904,6 +896,8 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSToolbarDel
  private let productName = Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String ?? "Joonga Tag"
  private weak var workflowMenu: NSMenu?
  private var workflowCommandCount = 0
+ private weak var workspaceControl: NSSegmentedControl?
+ private var workspaceAvailability: AnyCancellable?
  private var workspaceClosed = false
  private var uninstalling = false
  var window:NSWindow!
@@ -986,9 +980,18 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSToolbarDel
   if id.rawValue == "workspace" {
    let item = NSToolbarItem(itemIdentifier: id)
    item.label = "Workspace"
-   item.view = NSHostingView(rootView: WorkspaceSwitcher(library: library).modifier(MacAccentModifier()))
+   let control = NSSegmentedControl(labels: WorkspaceMode.allCases.map(\.rawValue), trackingMode: .selectOne,
+                                    target: self, action: #selector(changeWorkspace(_:)))
+   control.segmentStyle = .rounded
+   control.selectedSegmentBezelColor = NSColor(name: nil) { _ in MacAccent().controlTint }
+   workspaceAvailability = library.$busy.sink { [weak control] busy in control?.isEnabled = !busy }
+   control.setAccessibilityLabel("Workspace mode")
+   control.selectedSegment = WorkspaceMode.allCases.firstIndex(of: library.mode) ?? 0
+   item.view = control
    item.visibilityPriority = .user
+   workspaceControl = control
    library.onModeChanged = { [weak self] mode in
+    self?.workspaceControl?.selectedSegment = WorkspaceMode.allCases.firstIndex(of: mode) ?? 0
     self?.updateWorkspaceTools(mode)
    }
    return item
@@ -1096,6 +1099,14 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSToolbarDel
  @objc private func settings() {
   guard window?.attachedSheet == nil, !library.busy else { return }
   library.showSettings = true
+ }
+ @objc private func changeWorkspace(_ control: NSSegmentedControl) {
+  let index = control.selectedSegment
+  guard !library.busy, WorkspaceMode.allCases.indices.contains(index) else {
+   control.selectedSegment = WorkspaceMode.allCases.firstIndex(of: library.mode) ?? 0
+   return
+  }
+  library.mode = WorkspaceMode.allCases[index]
  }
  @objc private func selectWorkspaceFromMenu(_ sender: NSMenuItem) {
   guard !library.busy, WorkspaceMode.allCases.indices.contains(sender.tag) else { return }

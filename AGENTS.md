@@ -254,10 +254,11 @@ in `macos/Sources/UnifiedDates.swift` and `windows/MetadataTransfer.Core/Unified
 
 ### Current state (2026-12-04)
 
-- The macOS workspace switcher uses a capsule selection inside AppKit’s glass
-  toolbar background. The older macOS fallback supplies its own material
-  capsule. Keep the inline inspector and batch-review segments compact.
-  Toolbar labels keep a constant weight so switching modes preserves widths.
+- The macOS workspace switcher is an AppKit `NSSegmentedControl` hosted
+  directly by `NSToolbarItem`. AppKit draws the selection and its Liquid
+  Glass material. Supply the resolved accent via `selectedSegmentBezelColor`.
+  Keep toolbar, menu and MCP mode changes synchronized through the library.
+  The inspector and batch review continue to use the inline segment style.
 
 ### Current state (2026-12-02)
 

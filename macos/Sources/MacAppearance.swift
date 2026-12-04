@@ -11,7 +11,8 @@ struct MacAccent {
         usesBrandColor = preference == nil || preference == -2
     }
 
-    var tint: Color { Color(nsColor: usesBrandColor ? Self.coral : .controlAccentColor) }
+    var controlTint: NSColor { usesBrandColor ? Self.coral : .controlAccentColor }
+    var tint: Color { Color(nsColor: controlTint) }
     private static let coral = NSColor(named: "JoongaAccent")
         ?? NSColor(srgbRed: 249 / 255, green: 66 / 255, blue: 58 / 255, alpha: 1)
     private static let ink = NSColor(srgbRed: 19 / 255, green: 30 / 255, blue: 41 / 255, alpha: 1)
@@ -81,7 +82,6 @@ struct AccentSegments<Value: Hashable>: View {
     let label: String
     let options: [(Value, String)]
     @Binding var selection: Value
-    var inToolbar = false
     @Environment(\.joongaAccent) private var accent
     @Environment(\.isEnabled) private var enabled
 
@@ -91,34 +91,21 @@ struct AccentSegments<Value: Hashable>: View {
                 let selected = selection == value
                 Button { selection = value } label: {
                     Text(title)
-                        .font(.system(size: 12, weight: inToolbar ? .medium : (selected ? .semibold : .regular)))
+                        .font(.system(size: 12, weight: selected ? .semibold : .regular))
                         .foregroundStyle(selected ? accent.selectionText(active: true) : Color.primary)
                         .lineLimit(1)
-                        .padding(.horizontal, inToolbar ? 11 : 9)
+                        .padding(.horizontal, 9)
                         .padding(.vertical, 5)
-                        .background {
-                            if selected {
-                                if inToolbar {
-                                    Capsule().fill(accent.selectionFill(active: true))
-                                } else {
-                                    RoundedRectangle(cornerRadius: 5).fill(accent.selectionFill(active: true))
-                                }
-                            }
-                        }
+                        .background(selected ? accent.selectionFill(active: true) : .clear,
+                                    in: RoundedRectangle(cornerRadius: 5))
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityAddTraits(selected ? [.isSelected] : [])
             }
         }
-        .padding(inToolbar ? 4 : 2)
-        .background {
-            if !inToolbar {
-                RoundedRectangle(cornerRadius: 7).fill(.quaternary.opacity(0.5))
-            } else if #unavailable(macOS 26) {
-                Capsule().fill(.regularMaterial)
-            }
-        }
+        .padding(2)
+        .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 7))
         .opacity(enabled ? 1 : 0.5)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(label)
