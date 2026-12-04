@@ -252,6 +252,13 @@ in `macos/Sources/UnifiedDates.swift` and `windows/MetadataTransfer.Core/Unified
 | Windows x64 | `.\\windows\\Build.ps1 -Runtime win-x64` | Build verifies ExifTool, publishes self-contained app and runs core tests. |
 | Windows ARM64 | `.\\windows\\Build.ps1 -Runtime win-arm64` | Same core checks; confirm native visual/runtime behaviour on ARM hardware. |
 
+### Current state (2026-12-04)
+
+- The macOS workspace switcher uses a capsule selection inside AppKit’s glass
+  toolbar background. The older macOS fallback supplies its own material
+  capsule. Keep the inline inspector and batch-review segments compact.
+  Toolbar labels keep a constant weight so switching modes preserves widths.
+
 ### Current state (2026-12-02)
 
 - The optional MCP server in `mcp/joonga_tag.py` ships as `joonga_tag.py`

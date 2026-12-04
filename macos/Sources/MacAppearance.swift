@@ -81,6 +81,7 @@ struct AccentSegments<Value: Hashable>: View {
     let label: String
     let options: [(Value, String)]
     @Binding var selection: Value
+    var inToolbar = false
     @Environment(\.joongaAccent) private var accent
     @Environment(\.isEnabled) private var enabled
 
@@ -90,21 +91,34 @@ struct AccentSegments<Value: Hashable>: View {
                 let selected = selection == value
                 Button { selection = value } label: {
                     Text(title)
-                        .font(.system(size: 12, weight: selected ? .semibold : .regular))
+                        .font(.system(size: 12, weight: inToolbar ? .medium : (selected ? .semibold : .regular)))
                         .foregroundStyle(selected ? accent.selectionText(active: true) : Color.primary)
                         .lineLimit(1)
-                        .padding(.horizontal, 9)
+                        .padding(.horizontal, inToolbar ? 11 : 9)
                         .padding(.vertical, 5)
-                        .background(selected ? accent.selectionFill(active: true) : .clear,
-                                    in: RoundedRectangle(cornerRadius: 5))
+                        .background {
+                            if selected {
+                                if inToolbar {
+                                    Capsule().fill(accent.selectionFill(active: true))
+                                } else {
+                                    RoundedRectangle(cornerRadius: 5).fill(accent.selectionFill(active: true))
+                                }
+                            }
+                        }
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityAddTraits(selected ? [.isSelected] : [])
             }
         }
-        .padding(2)
-        .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 7))
+        .padding(inToolbar ? 4 : 2)
+        .background {
+            if !inToolbar {
+                RoundedRectangle(cornerRadius: 7).fill(.quaternary.opacity(0.5))
+            } else if #unavailable(macOS 26) {
+                Capsule().fill(.regularMaterial)
+            }
+        }
         .opacity(enabled ? 1 : 0.5)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(label)

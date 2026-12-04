@@ -887,7 +887,7 @@ private struct WorkspaceSwitcher: View {
  @ObservedObject var library: Library
  var body: some View {
   AccentSegments(label: "Workspace mode", options: WorkspaceMode.allCases.map { ($0, $0.rawValue) },
-                 selection: $library.mode)
+                 selection: $library.mode, inToolbar: true)
    .fixedSize()
    .disabled(library.busy)
  }
