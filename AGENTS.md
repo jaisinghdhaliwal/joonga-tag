@@ -601,39 +601,42 @@ no separate login, use the existing Git credential helper to supply
 Read access to the current release and repository push permission were
 verified with this setup on 2026-11-25.
 
-Current public version: **0.9.6** (`v0.9.6`, commit
-`6e9c0e38b4558ce8159066e23c52443cb6bf0279`). The release page is:
-<https://github.com/jaisinghdhaliwal/joonga-tag/releases/tag/v0.9.6>
+Current public version: **0.9.7** (`v0.9.7`, commit
+`5ac43aa06678b5b2e80226e92497fa6d020393d3`). The release page is:
+<https://github.com/jaisinghdhaliwal/joonga-tag/releases/tag/v0.9.7>
 
 Published assets for that release (all built from commit
-`6e9c0e38b4558ce8159066e23c52443cb6bf0279`):
+`5ac43aa06678b5b2e80226e92497fa6d020393d3`):
 
-- `Joonga-Tag-0.9.6-Windows-x64-Setup.exe`: self-contained Windows 11
-  x64 Fluent Setup wizard from CI run `46744246527` (installer `--smoke-test`
+- `Joonga-Tag-0.9.7-Windows-x64-Setup.exe`: self-contained Windows 11
+  x64 Fluent Setup wizard from CI run `47816621723` (installer `--smoke-test`
   and silent install/uninstall verification passed on CI).
-- `Joonga-Tag-0.9.6-Windows-arm64-Setup.exe`: self-contained Windows 11
-  ARM64 Fluent Setup wizard from CI run `46744246527`.
-- `Joonga-Tag-0.9.6-Windows-x64.zip`: self-contained Windows 11 x64
-  portable build from CI run `46744246527` (core tests + `--smoke-test` UI
-  check passed on CI).
-- `Joonga-Tag-0.9.6-Windows-arm64.zip`: self-contained Windows 11 ARM64
-  portable build from CI run `46744246527` (core tests passed on CI).
-- `Joonga-Tag-0.9.6-macOS.dmg`: universal (`arm64` + `x86_64`)
+- `Joonga-Tag-0.9.7-Windows-arm64-Setup.exe`: self-contained Windows 11
+  ARM64 Fluent Setup wizard from CI run `47816621723`.
+- `Joonga-Tag-0.9.7-Windows-x64.zip`: self-contained Windows 11 x64
+  portable build from CI run `47816621723` (core tests + `--smoke-test` UI
+  check passed on CI; verified `joonga_tag.py` and `tools/exiftool.exe`).
+- `Joonga-Tag-0.9.7-Windows-arm64.zip`: self-contained Windows 11 ARM64
+  portable build from CI run `47816621723` (core tests passed on CI; verified
+  `joonga_tag.py` and `tools/exiftool.exe`).
+- `Joonga-Tag-0.9.7-macOS.dmg`: universal (`arm64` + `x86_64`)
   drag-to-install DMG containing `Joonga Tag.app` plus an Applications
-  shortcut, packaged from CI run `46744245922`.
-- `Joonga-Tag-0.9.6-macOS.zip`: universal (`arm64` + `x86_64`) portable
-  app bundle archive from CI run `46744245922`.
+  shortcut, packaged from CI run `47816621453`.
+- `Joonga-Tag-0.9.7-macOS.zip`: universal (`arm64` + `x86_64`) portable
+  app bundle archive from CI run `47816621453`.
 - `SHA256SUMS.txt`: SHA-256 checksums for all release archives.
 
-Validation status for `v0.9.6`: macOS CI (`46744245922`) and Windows CI
-(`46744246527`) passed; extracted `Joonga-Tag-0.9.6-macOS.zip` and mounted
-`Joonga-Tag-0.9.6-macOS.dmg` verified `CFBundleShortVersionString` `0.9.6`,
-`NSAccentColorName` `JoongaAccent`, non-empty `Assets.car`, bundled ExifTool
-`13.64`, `lipo -archs` (`x86_64` + `arm64`), strict `codesign`, `Applications`
-symlink, and `shasum -a 256 -c SHA256SUMS.txt`. Interactive macOS GUI visual
-QA and manual Windows 11 desktop QA (including interactive UAC `Program Files`
-install/uninstall, interactive updater restart, Mica, Shell thumbnails, and
-WebView2) remain open.
+Validation status for `v0.9.7`: macOS CI (`47816621453`) and Windows CI
+(`47816621723`) passed; extracted `Joonga-Tag-0.9.7-macOS.zip` and mounted
+`Joonga-Tag-0.9.7-macOS.dmg` verified `CFBundleShortVersionString` `0.9.7`,
+`CFBundleVersion` `9.7.0`, `NSAccentColorName` `JoongaAccent`,
+`CFBundleIconName` `AppIcon` (in the ZIP), non-empty `Assets.car`, bundled
+`joonga_tag.py`, bundled ExifTool `13.64`, `lipo -archs` (`x86_64` + `arm64`),
+strict `codesign`, `Applications` symlink, and `shasum -a 256 -c SHA256SUMS.txt`.
+Interactive macOS GUI visual QA, manual Windows 11 desktop QA (including
+interactive UAC `Program Files` install/uninstall, interactive updater restart,
+Mica, Shell thumbnails, and WebView2), a third-party Windows MCP client, and
+native Windows ARM64 runtime remain open.
 
 The repository CI produces portable Windows ZIPs, Windows `Setup.exe`
 installers, and the macOS portable ZIP; DMG packaging and GitHub Release
