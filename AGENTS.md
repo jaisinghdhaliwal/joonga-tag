@@ -295,8 +295,11 @@ and `windows/MetadataTransfer.Core/MetadataTools.cs`, with UI in
   ExifTool `13.64`, strict `codesign` pass), and 39 standalone Swift unit +
   ExifTool round-trip checks (including keywords, multi-line descriptions,
   ratings, labels, selective GPS stripping, and `-overwrite_original` vs
-  backup retention on JPEG and MP4). Windows compilation/tests and interactive
-  desktop GUI QA are pending CI / manual verification.
+  backup retention on JPEG and MP4). GitHub Actions CI passed on macOS
+  (`c24ca79`: run `49295614623`) and Windows (`7dd0ad2`: run `49296203114`,
+  covering `win-x64` and `win-arm64` builds, `MetadataTransfer.Tests`, UI
+  `--smoke-test`, and installer silent install/uninstall verification).
+  Interactive desktop GUI QA remains open.
 
 ### Current state (2026-12-04)
 
