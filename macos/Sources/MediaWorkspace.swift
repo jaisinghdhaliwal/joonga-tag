@@ -156,7 +156,8 @@ extension Library {
               lat.isFinite, lon.isFinite,
               (-90...90).contains(lat), (-180...180).contains(lon) else { return nil }
         return LocationPin(id: url.path, title: url.lastPathComponent,
-                           coordinate: CLLocationCoordinate2D(latitude: lat, longitude: lon))
+                           coordinate: CLLocationCoordinate2D(latitude: lat, longitude: lon),
+                           heading: GeoLocationTools.parseHeading(from: tags))
     }
 
     @discardableResult func addMedia(_ urls: [URL], selecting targetPaths: Set<String>? = nil) -> Bool {
@@ -283,6 +284,7 @@ extension Library {
         for id in ids {
             drafts[id] = nil
             locationDrafts[id] = nil
+            removedLocationPaths.remove(id)
             workflowDrafts[id] = nil
             dateDSTPreferences[id] = nil
             pendingZoneOverrides[id] = nil
@@ -319,6 +321,7 @@ extension Library {
         }
         drafts = [:]
         locationDrafts = [:]
+        removedLocationPaths = []
         workflowDrafts = [:]
         dateDSTPreferences = [:]
         pendingZoneOverrides = [:]
@@ -330,6 +333,7 @@ extension Library {
 
     func location(for path: String) -> MapCoordinate? {
         if let draft = locationDrafts[path] { return draft }
+        if removedLocationPaths.contains(path) { return nil }
         if let coordinate = mediaItems.first(where: { $0.id == path })?.pin?.coordinate {
             return MapCoordinate(coordinate)
         }
@@ -341,8 +345,14 @@ extension Library {
 
     func stageLocation(_ coordinate: MapCoordinate, targets: [URL]) {
         guard !busy, exif != nil, CLLocationCoordinate2DIsValid(coordinate.coordinate), !targets.isEmpty else { return }
-        for target in targets { locationDrafts[target.path] = coordinate }
+        for target in targets {
+            removedLocationPaths.remove(target.path)
+            locationDrafts[target.path] = coordinate
+        }
         message = "Location staged for \(targets.count) \(targets.count == 1 ? "file" : "files")"
+        if autoReverseGeocode {
+            autoReverseGeocodeCoordinate(coordinate, targets: targets)
+        }
     }
 
     var selectedMapLocation: MapCoordinate? {
@@ -555,8 +565,20 @@ private struct WorkspaceMap: View {
     private var pins: [LocationPin] {
         guard isActive else { return [] }
         return library.mediaItems.compactMap { item in
-            guard (!selectedOnly || library.mediaSelection.contains(item.id)), let point = library.locationDrafts[item.id] ?? item.pin.map({ MapCoordinate($0.coordinate) }) else { return nil }
-            return LocationPin(id: item.id, title: item.name, coordinate: point.coordinate, staged: library.locationDrafts[item.id] != nil)
+            guard (!selectedOnly || library.mediaSelection.contains(item.id)),
+                  !library.removedLocationPaths.contains(item.id) || library.locationDrafts[item.id] != nil,
+                  let point = library.locationDrafts[item.id] ?? item.pin.map({ MapCoordinate($0.coordinate) }) else { return nil }
+            let heading: Double?
+            if let draft = library.drafts[item.id]?["EXIF:GPSImgDirection#"]
+                ?? library.drafts[item.id]?["EXIF:GPSImgDirection"]
+                ?? library.drafts[item.id]?["XMP-exif:GPSImgDirection#"]
+                ?? library.drafts[item.id]?["XMP-exif:GPSImgDirection"] {
+                heading = draft.isEmpty ? nil : GeoLocationTools.extractLeadingNumber(draft).map(GeoLocationTools.normalizeHeading)
+            } else {
+                heading = item.pin?.heading
+            }
+            return LocationPin(id: item.id, title: item.name, coordinate: point.coordinate,
+                               staged: library.locationDrafts[item.id] != nil, heading: heading)
         }
     }
     private var sourcePoint: MapCoordinate? {
@@ -622,6 +644,16 @@ private struct WorkspaceMap: View {
                         Picker("Map Style", selection: $mapStyle) { ForEach(WorkspaceMapStyle.allCases) { Text($0.rawValue).tag($0) } }
                         Toggle("Show Selected Files Only", isOn: $selectedOnly)
                         Button("Fit Visible Pins") { fitRequest = UUID() }.disabled(pins.isEmpty)
+                        Divider()
+                        Toggle("Auto-fill Address on Pin", isOn: $library.autoReverseGeocode)
+                        Button("Reverse Geocode Selected…") { library.reverseGeocode(for: library.selectedTargets) }
+                            .disabled(library.selectedTargets.isEmpty || library.busy || library.exif == nil)
+                        Button("Resolve Missing GPS…") { library.showResolveMissingGPS(for: library.selectedTargets) }
+                            .disabled(library.selectedTargets.isEmpty || library.busy || library.exif == nil)
+                        Button("Set Altitude & Heading…") { library.showAltitudeAndHeading(for: library.selectedTargets) }
+                            .disabled(library.selectedTargets.isEmpty || library.busy || library.exif == nil)
+                        Button("Remove Location") { library.removeLocation(for: library.selectedTargets) }
+                            .disabled(library.selectedTargets.isEmpty || library.busy || library.exif == nil)
                     } label: {
                         Label("Map Options", systemImage: "map").labelStyle(.iconOnly)
                             .font(.system(size: 13, weight: .medium))

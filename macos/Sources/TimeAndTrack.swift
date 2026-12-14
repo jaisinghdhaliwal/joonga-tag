@@ -216,37 +216,59 @@ extension Library {
     func matchGPX(for urls: [URL]) {
         guard !urls.isEmpty, !busy, !mediaLoading, exif != nil else { return }
         let picker = NSOpenPanel()
-        picker.allowedContentTypes = [UTType(filenameExtension: "gpx") ?? .xml]
+        picker.allowedContentTypes = ["gpx", "kml", "nmea", "log", "txt"].compactMap { UTType(filenameExtension: $0) } + [.xml, .plainText]
+        picker.message = "Choose a GPX, KML, or NMEA GPS track file."
         guard picker.runModal() == .OK, let file = picker.url, let (correction, zone) = timeOptions(track: true),
               let offset = CaptureTimestamp.offset(zone ?? "+00:00") else { return }
         let existing = drafts
         busy = true
-        message = "Matching capture times to GPX…"
+        message = "Matching capture times to GPS track…"
         DispatchQueue.global(qos: .userInitiated).async {
-            guard let track = try? GPXTrack(url: file) else {
-                DispatchQueue.main.async { self.busy = false; self.message = "Could not read timed GPX track points." }
+            guard let track = try? GeoTrack(url: file) else {
+                DispatchQueue.main.async { self.busy = false; self.message = "Could not read timed GPS track points." }
                 return
             }
             let metadata = self.readReviewBatch(urls, fields: CaptureTimestamp.trackFields + Array(Self.exifOffsetTags.values))
-            let rows = urls.map { url -> (URL, MapCoordinate?, [String]) in
+            let rows = urls.map { url -> (URL, GeoTrackMatch?, [String]) in
                 guard let document = metadata[url.path] else { return (url, nil, ["Could not read metadata."]) }
                 let tags = document.merging(existing[url.path] ?? [:]) { _, draft in draft }
                 guard let time = CaptureTimestamp.instant(tags, defaultZone: offset, correction: correction) else {
                     return (url, nil, ["No usable capture timestamp."])
                 }
-                guard let location = track.location(at: time) else { return (url, nil, ["No track point near capture time."]) }
-                return (url, location, [location.text])
+                guard let match = track.location(at: time) else { return (url, nil, ["No track point near capture time."]) }
+                let coordText = MapCoordinate(.init(latitude: match.latitude, longitude: match.longitude)).text
+                let altText = match.altitude.map { String(format: " · %.1f m", $0) } ?? ""
+                return (url, match, [coordText + altText])
             }
             DispatchQueue.main.async {
                 self.busy = false
                 self.message = ""
-                let selected = self.reviewBatch("Review GPX Matches", rows: rows.map { url, point, details in
-                    BatchReviewRow(url: url, details: details, canStage: point != nil)
+                let selected = self.reviewBatch("Review GPS Track Matches", rows: rows.map { url, match, details in
+                    BatchReviewRow(url: url, details: details, canStage: match != nil)
                 })
                 guard !selected.isEmpty else { return }
                 var pending = self.locationDrafts
-                for (url, point, _) in rows where selected.contains(url) { pending[url.path] = point }
+                var pendingDrafts = self.drafts
+                var removed = self.removedLocationPaths
+                for (url, match, _) in rows where selected.contains(url) {
+                    guard let match else { continue }
+                    removed.remove(url.path)
+                    pending[url.path] = MapCoordinate(.init(latitude: match.latitude, longitude: match.longitude))
+                    if let alt = match.altitude {
+                        let altEdits = GeoLocationTools.altitudeAndHeadingEdits(
+                            altitude: alt,
+                            clearAltitude: false,
+                            heading: nil,
+                            clearHeading: false,
+                            isVideo: UnifiedDateSupport.isVideo(url),
+                            coordinate: (match.latitude, match.longitude)
+                        )
+                        pendingDrafts[url.path, default: [:]].merge(altEdits) { _, updated in updated }
+                    }
+                }
+                self.removedLocationPaths = removed
                 self.locationDrafts = pending
+                self.drafts = pendingDrafts
                 self.message = "Staged locations for \(selected.count) of \(urls.count) files."
             }
         }

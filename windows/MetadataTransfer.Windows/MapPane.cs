@@ -35,6 +35,7 @@ internal sealed class MapPane : DockPanel, IDisposable
     private GeoPoint[] locations = [];
     private bool closed;
     private bool ready;
+    public Action? ReverseGeocodeRequested, ResolveMissingGpsRequested, AltitudeHeadingRequested, RemoveLocationRequested;
 
     public MapPane(Settings settings, Action saveSettings, Func<GeoPoint?> sourcePoint,
         Action<double,double> stage, Action<string[]> selectFiles)
@@ -290,7 +291,7 @@ internal sealed class MapPane : DockPanel, IDisposable
         if(!ready)return;
         var pins=locations.Where(point=>!settings.MapShowsSelectedOnly||selection.Contains(point.Path))
             .Select(point=>new { id=point.Path, name=Path.GetFileName(point.Path), latitude=point.Latitude,longitude=point.Longitude,
-                pending=staged.Contains(point.Path),selected=selection.Contains(point.Path) }).ToArray();
+                heading=point.Heading, pending=staged.Contains(point.Path),selected=selection.Contains(point.Path) }).ToArray();
         var signature=JsonSerializer.Serialize(pins);
         if(signature==pinSignature)return;
         pinSignature=signature;
@@ -322,6 +323,22 @@ internal sealed class MapPane : DockPanel, IDisposable
         var centre=new MenuItem{Header="Use map centre",IsEnabled=ready&&canWrite&&selection.Count>0};
         centre.Click+=(_,_)=>Post(new { kind="pick-center" });
         menu.Items.Add(centre);
+        menu.Items.Add(new Separator());
+        var autoAddress = new MenuItem { Header = "Auto-fill address on pin", IsCheckable = true, IsChecked = settings.AutoReverseGeocode };
+        autoAddress.Click += (_, _) => { settings.AutoReverseGeocode = autoAddress.IsChecked; saveSettings(); };
+        menu.Items.Add(autoAddress);
+        var reverseItem = new MenuItem { Header = "Reverse geocode selected…", IsEnabled = canWrite && selection.Count > 0 };
+        reverseItem.Click += (_, _) => ReverseGeocodeRequested?.Invoke();
+        menu.Items.Add(reverseItem);
+        var resolveItem = new MenuItem { Header = "Resolve missing GPS…", IsEnabled = canWrite && selection.Count > 0 };
+        resolveItem.Click += (_, _) => ResolveMissingGpsRequested?.Invoke();
+        menu.Items.Add(resolveItem);
+        var altHeadingItem = new MenuItem { Header = "Set altitude & heading…", IsEnabled = canWrite && selection.Count > 0 };
+        altHeadingItem.Click += (_, _) => AltitudeHeadingRequested?.Invoke();
+        menu.Items.Add(altHeadingItem);
+        var removeLocItem = new MenuItem { Header = "Remove location", IsEnabled = canWrite && selection.Count > 0 };
+        removeLocItem.Click += (_, _) => RemoveLocationRequested?.Invoke();
+        menu.Items.Add(removeLocItem);
         menu.IsOpen=true;
     }
 

@@ -10,7 +10,7 @@ public sealed record Match(string? Original, string? Export, string Status)
 public sealed record Workflow(string Id, string Name, string Category, string[] Operations);
 public sealed record WorkflowArchive(string Format, int Version, Workflow[] Presets);
 public sealed record OperationResult(string Path, bool Success, string Output);
-public sealed record GeoPoint(string Path, double Latitude, double Longitude);
+public sealed record GeoPoint(string Path, double Latitude, double Longitude, double? Altitude = null, double? Heading = null);
 public sealed record FavouriteLocation(string Name, double Latitude, double Longitude);
 
 public static partial class WorkflowRules
@@ -88,6 +88,7 @@ public sealed class Settings
     public List<FavouriteLocation> MapFavourites { get; set; } = [];
     public string MapStyle { get; set; } = "Normal";
     public bool MapShowsSelectedOnly { get; set; }
+    public bool AutoReverseGeocode { get; set; }
     public string? DefaultExports { get; set; }
     public string? ExifTool { get; set; }
     public bool ShowInspector { get; set; } = true;

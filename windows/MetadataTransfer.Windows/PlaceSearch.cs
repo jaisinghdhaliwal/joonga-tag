@@ -1,11 +1,18 @@
+using System.Globalization;
 using System.Net.Http;
 using System.Text.Json;
+using MetadataTransfer.Core;
 
 namespace MetadataTransfer.Windows;
 
 internal static class PlaceSearch
 {
     private static readonly HttpClient Client = new() { Timeout = TimeSpan.FromSeconds(12) };
+
+    static PlaceSearch()
+    {
+        Client.DefaultRequestHeaders.UserAgent.ParseAdd("JoongaTag/1.0");
+    }
 
     internal sealed record Result(string Title, double Latitude, double Longitude);
 
@@ -42,4 +49,41 @@ internal static class PlaceSearch
         }
         return results.Distinct().ToArray();
     }
+
+    public static async Task<ResolvedAddress?> ReverseAsync(double latitude, double longitude, CancellationToken cancellation)
+    {
+        var url = string.Create(CultureInfo.InvariantCulture,
+            $"https://photon.komoot.io/reverse?lat={latitude:F6}&lon={longitude:F6}");
+        using var response = await Client.GetAsync(url, cancellation);
+        response.EnsureSuccessStatusCode();
+        await using var body = await response.Content.ReadAsStreamAsync(cancellation);
+        using var document = await JsonDocument.ParseAsync(body, cancellationToken: cancellation);
+        return ParseReverse(document.RootElement);
+    }
+
+    internal static ResolvedAddress? ParseReverse(JsonElement response)
+    {
+        if (!response.TryGetProperty("features", out var features) || features.ValueKind != JsonValueKind.Array)
+            return null;
+        foreach (var feature in features.EnumerateArray())
+        {
+            if (!feature.TryGetProperty("properties", out var props) || props.ValueKind != JsonValueKind.Object)
+                continue;
+            string Text(string key) => props.TryGetProperty(key, out var val) && val.ValueKind == JsonValueKind.String
+                ? (val.GetString() ?? "").Trim() : "";
+
+            var street = string.Join(" ", new[] { Text("housenumber"), Text("street") }.Where(v => v.Length > 0));
+            var sub = FirstNonEmpty(Text("district"), Text("locality"), street, Text("name"));
+            var city = FirstNonEmpty(Text("city"), Text("town"), Text("village"), Text("county"));
+            var state = Text("state");
+            var country = Text("country");
+            var code = Text("countrycode").ToUpperInvariant();
+            var resolved = new ResolvedAddress(sub, city, state, country, code);
+            if (!resolved.IsEmpty) return resolved;
+        }
+        return null;
+    }
+
+    private static string FirstNonEmpty(params string[] values) =>
+        values.FirstOrDefault(v => !string.IsNullOrWhiteSpace(v)) ?? "";
 }

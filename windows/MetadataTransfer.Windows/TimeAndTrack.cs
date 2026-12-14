@@ -67,12 +67,16 @@ public sealed partial class MainWindow
     private async Task MatchGpxAsync(string[] paths)
     {
         if (paths.Length == 0 || exif is not { } tool) return;
-        var picker = new OpenFileDialog { Title = "Choose a GPX track", Filter = "GPS tracks|*.gpx" };
+        var picker = new OpenFileDialog
+        {
+            Title = "Choose a GPS track",
+            Filter = "GPS tracks (*.gpx;*.kml;*.nmea;*.log;*.txt)|*.gpx;*.kml;*.nmea;*.log;*.txt|All files|*.*"
+        };
         if (picker.ShowDialog(this) != true || TimeOptions(true) is not { } options ||
             CaptureTimestamp.Offset(options.Zone ?? "+00:00") is not { } offset) return;
         await RunOperation(async token =>
         {
-            var track = await Task.Run(() => new GpxTrack(picker.FileName), token);
+            var track = await Task.Run(() => GeoTrack.Load(picker.FileName), token);
             var changes = new List<GeoPoint>();
             var rows = new List<BatchReviewRow>();
             var metadata = await tool.ReadMetadataBatchAsync(paths, token, CaptureTimestamp.TrackFields);
@@ -86,21 +90,34 @@ public sealed partial class MainWindow
                 if (drafts.TryGetValue(path, out var pending))
                     foreach (var (tag, value) in pending) tags[tag] = value;
                 var time = CaptureTimestamp.Instant(tags, offset, options.Seconds);
-                var point = time is { } instant ? track.LocationAt(path, instant) : null;
-                if (point is not null) changes.Add(point);
-                var detail = point is not null ? FormattableString.Invariant($"{point.Latitude:F7}, {point.Longitude:F7}") :
-                    time is null ? "No usable capture timestamp." : "No track point near capture time.";
-                rows.Add(new(path, [detail], point is not null));
+                var match = time is { } instant ? track.LocationAt(instant) : null;
+                if (match is not null) changes.Add(new GeoPoint(path, match.Latitude, match.Longitude, match.Altitude));
+                var detail = match is not null
+                    ? FormattableString.Invariant($"{match.Latitude:F7}, {match.Longitude:F7}") +
+                      (match.Altitude is { } alt ? FormattableString.Invariant($" · {alt:F1} m") : "")
+                    : time is null ? "No usable capture timestamp." : "No track point near capture time.";
+                rows.Add(new(path, [detail], match is not null));
             }
             token.ThrowIfCancellationRequested();
             status.Text = "";
-            var selected = ReviewBatch("Review GPX matches", rows);
+            var selected = ReviewBatch("Review GPS track matches", rows);
             if (selected.Count == 0) return;
             foreach (var point in changes)
-                if (selected.Contains(point.Path)) locationDrafts[point.Path] = point;
+            {
+                if (!selected.Contains(point.Path)) continue;
+                removedLocationPaths.Remove(point.Path);
+                locationDrafts[point.Path] = point;
+                if (point.Altitude is { } alt)
+                {
+                    var isVideo = UnifiedDateSupport.VideoExtensions.Contains(System.IO.Path.GetExtension(point.Path));
+                    var altEdits = GeoLocationTools.AltitudeAndHeadingEdits(alt, false, null, false, isVideo, (point.Latitude, point.Longitude));
+                    if (!drafts.TryGetValue(point.Path, out var map)) drafts[point.Path] = map = new(StringComparer.OrdinalIgnoreCase);
+                    foreach (var (k, v) in altEdits) map[k] = v;
+                }
+            }
             status.Text = $"Staged locations for {selected.Count} of {paths.Length} files.";
             UpdatePending();
-        }, "Matching capture times to GPX…");
+        }, "Matching capture times to GPS track…");
     }
 
     private (int Seconds, string? Zone)? TimeOptions(bool track)

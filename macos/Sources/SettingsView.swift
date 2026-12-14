@@ -243,6 +243,7 @@ struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.joongaAccent) private var accent
     @State private var showPreviewOnLaunch = JoongaTagStorage.object(forKey: "ShowPreviewOnLaunch") as? Bool ?? true
+    @State private var autoReverseGeocode = JoongaTagStorage.bool(forKey: "AutoReverseGeocode", default: false)
     @State private var preserveFileModifyDate = JoongaTagStorage.bool(forKey: "PreserveFileModifyDate", default: true)
     @State private var keepOriginalBackups = JoongaTagStorage.bool(forKey: "KeepOriginalBackups", default: true)
     @State private var confirmingUninstall = false
@@ -286,6 +287,7 @@ struct SettingsView: View {
             Form {
                 Section("Workspace") {
                     Toggle("Show preview at launch", isOn: $showPreviewOnLaunch).tint(accent.tint)
+                    Toggle("Auto-fill address when pinning on map", isOn: $autoReverseGeocode).tint(accent.tint)
                     LabeledContent("Default exports folder") {
                         VStack(alignment: .leading, spacing: 8) {
                             Text(library.defaultExports?.path ?? "No default folder")
@@ -374,6 +376,10 @@ struct SettingsView: View {
         .onChange(of: showPreviewOnLaunch) {
             JoongaTagStorage.set($0, forKey: "ShowPreviewOnLaunch")
             library.showInspector = $0
+        }
+        .onChange(of: autoReverseGeocode) {
+            JoongaTagStorage.set($0, forKey: "AutoReverseGeocode")
+            library.autoReverseGeocode = $0
         }
         .onChange(of: preserveFileModifyDate) {
             JoongaTagStorage.set($0, forKey: "PreserveFileModifyDate")

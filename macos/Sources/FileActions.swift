@@ -121,7 +121,10 @@ struct FileContextMenu: View {
             Button("Adjust Timestamps…") { library.adjustTimestamps(for: targets) }
             Button("Parse Dates from Filenames…") { library.showFilenameDateParser(for: targets) }
             Button("Sync File Dates to Capture Date…") { library.syncFileDatesToCaptureDate(for: targets) }
-            Button("Match GPX Track…") { library.matchGPX(for: targets) }
+            Button("Match GPS Track…") { library.matchGPX(for: targets) }
+            Button("Resolve Missing GPS…") { library.showResolveMissingGPS(for: targets) }
+            Button("Reverse Geocode Locations…") { library.reverseGeocode(for: targets) }
+            Button("Set Altitude & Heading…") { library.showAltitudeAndHeading(for: targets) }
             Divider()
             Button("Batch Find & Replace…") { library.showBatchFindReplace(for: targets) }
             Button("Strip Metadata…") { library.showStripMetadata(for: targets) }
@@ -164,6 +167,9 @@ struct FileContextMenu: View {
             if let point = library.pastedLocation() {
                 library.stageLocation(point, targets: targets)
             }
+        }.disabled(targets.isEmpty || library.busy || library.exif == nil)
+        Button("Remove Location") {
+            library.removeLocation(for: targets)
         }.disabled(targets.isEmpty || library.busy || library.exif == nil)
         Button("Apply Preset…") {
             let ids = originals ? library.originalSelection : library.exportSelection

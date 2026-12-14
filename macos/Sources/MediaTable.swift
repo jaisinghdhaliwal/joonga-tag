@@ -366,7 +366,10 @@ struct MediaTable: NSViewRepresentable {
                 ("Adjust Timestamps…", #selector(adjustTimestampsSelection), true),
                 ("Parse Dates from Filenames…", #selector(parseFilenameDatesSelection), true),
                 ("Sync File Dates to Capture Date…", #selector(syncFileDatesSelection), true),
-                ("Match GPX Track…", #selector(matchGPXSelection), true),
+                ("Match GPS Track…", #selector(matchGPXSelection), true),
+                ("Resolve Missing GPS…", #selector(resolveMissingGPSSelection), true),
+                ("Reverse Geocode Locations…", #selector(reverseGeocodeSelection), true),
+                ("Set Altitude & Heading…", #selector(altitudeHeadingSelection), true),
                 ("Batch Find & Replace…", #selector(batchFindReplaceSelection), true),
                 ("Strip Metadata…", #selector(stripMetadataSelection), true),
                 ("Set Cover Artwork…", #selector(stageCoverSelection), !library.artworkTargets(library.selectedTargets).isEmpty),
@@ -405,6 +408,9 @@ struct MediaTable: NSViewRepresentable {
             let pasteLoc = menu.addItem(withTitle: "Paste Location", action: #selector(pasteLocation), keyEquivalent: "")
             pasteLoc.target = self
             pasteLoc.isEnabled = !library.busy && library.exif != nil && !library.selectedTargets.isEmpty
+            let removeLoc = menu.addItem(withTitle: "Remove Location", action: #selector(removeLocation), keyEquivalent: "")
+            removeLoc.target = self
+            removeLoc.isEnabled = !library.busy && library.exif != nil && !library.selectedTargets.isEmpty
             menu.addItem(.separator())
             let removeCount = library.mediaSelection.count
             let removeTitle = removeCount > 1 ? "Remove \(removeCount) Files from List" : "Remove from List"
@@ -501,6 +507,9 @@ struct MediaTable: NSViewRepresentable {
         @objc private func parseFilenameDatesSelection() { library.showFilenameDateParser(for: library.selectedTargets) }
         @objc private func syncFileDatesSelection() { library.syncFileDatesToCaptureDate(for: library.selectedTargets) }
         @objc private func matchGPXSelection() { library.matchGPX(for: library.selectedTargets) }
+        @objc private func resolveMissingGPSSelection() { library.showResolveMissingGPS(for: library.selectedTargets) }
+        @objc private func reverseGeocodeSelection() { library.reverseGeocode(for: library.selectedTargets) }
+        @objc private func altitudeHeadingSelection() { library.showAltitudeAndHeading(for: library.selectedTargets) }
         @objc private func batchFindReplaceSelection() { library.showBatchFindReplace(for: library.selectedTargets) }
         @objc private func stripMetadataSelection() { library.showStripMetadata(for: library.selectedTargets) }
         @objc private func assignICCSelection() { library.assignICCProfile(for: library.selectedTargets) }
@@ -521,6 +530,7 @@ struct MediaTable: NSViewRepresentable {
                 library.stageLocation(point, targets: library.selectedTargets)
             }
         }
+        @objc private func removeLocation() { library.removeLocation(for: library.selectedTargets) }
         @objc private func removeSelection() { library.removeMedia(library.mediaSelection) }
 
         private func point(_ item: MediaItem) -> MapCoordinate? {

@@ -28,7 +28,11 @@ public sealed partial class MainWindow
         Add("Adjust timestamps…", async () => await AdjustTimestampsAsync(targets()));
         Add("Parse dates from filenames…", async () => await ParseFilenameDatesAsync(targets()));
         Add("Sync file dates to capture date…", async () => await SyncFileDatesAsync(targets()));
-        Add("Match GPX track…", async () => await MatchGpxAsync(targets()));
+        Add("Match GPS track…", async () => await MatchGpxAsync(targets()));
+        Add("Resolve missing GPS…", async () => await ResolveMissingGpsAsync(targets()));
+        Add("Reverse geocode locations…", async () => await ReverseGeocodeAsync(targets()));
+        Add("Set altitude & heading…", () => SetAltitudeAndHeading(targets()));
+        Add("Remove location", () => RemoveLocation(targets()));
         menu.Items.Add(new Separator());
         Add("Batch find & replace…", async () => await BatchFindReplaceAsync(targets()));
         Add("Strip metadata…", () => StripMetadata(targets()));

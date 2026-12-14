@@ -43,7 +43,9 @@ extension Library {
             let fieldOps = TagValueSupport.expandWriteOperations(
                 fields.keys.sorted().compactMap { key in fields[key].map { "-\(key)=\($0)" } }
             )
-            let operations = (workflowDrafts[path] ?? []) + fieldOps
+            let removeOps = (locationDrafts[path] == nil && removedLocationPaths.contains(path))
+                ? GeoLocationTools.removeLocationOperations : []
+            let operations = removeOps + (workflowDrafts[path] ?? []) + fieldOps
             return (path, operations, locationDrafts[path])
         }
         busy = true
@@ -61,6 +63,7 @@ extension Library {
                 for path in paths {
                     self.drafts[path] = nil
                     self.locationDrafts[path] = nil
+                    self.removedLocationPaths.remove(path)
                     self.workflowDrafts[path] = nil
                     self.dateDSTPreferences[path] = nil
                     self.pendingZoneOverrides[path] = nil

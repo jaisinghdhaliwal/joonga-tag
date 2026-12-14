@@ -147,7 +147,9 @@ public sealed class ExifService
             latitude = Signed(latitude, tags.GetValueOrDefault("GPS:GPSLatitudeRef"), 'S');
             longitude = Signed(longitude, tags.GetValueOrDefault("GPS:GPSLongitudeRef"), 'W');
         }
-        return latitude is >= -90 and <= 90 && longitude is >= -180 and <= 180 ? new(path, latitude, longitude) : null;
+        return latitude is >= -90 and <= 90 && longitude is >= -180 and <= 180
+            ? new(path, latitude, longitude, GeoLocationTools.ParseAltitude(tags), GeoLocationTools.ParseHeading(tags))
+            : null;
     }
     public async Task<GeoPoint?> LocationAsync(string path, CancellationToken cancel = default)
     {

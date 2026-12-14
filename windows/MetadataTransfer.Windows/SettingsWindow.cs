@@ -83,9 +83,17 @@ internal sealed class SettingsWindow : Window
         };
         showPreview.Checked += (_, _) => togglePreview(true);
         showPreview.Unchecked += (_, _) => togglePreview(false);
+        var autoGeocode = new CheckBox
+        {
+            Content = "Auto-fill address when pinning on map",
+            IsChecked = settings.AutoReverseGeocode,
+            Margin = new Thickness(0, 6, 0, 0)
+        };
+        autoGeocode.Checked += (_, _) => { settings.AutoReverseGeocode = true; save(); };
+        autoGeocode.Unchecked += (_, _) => { settings.AutoReverseGeocode = false; save(); };
         UpdateFolder();
         AddSection("Workspace", UI.Muted("Default exports folder"), folderPath,
-            UI.Horizontal(chooseFolder, openFolder, clearFolder), showPreview);
+            UI.Horizontal(chooseFolder, openFolder, clearFolder), showPreview, autoGeocode);
 
         var main = (MainWindow)owner;
         var access = new CheckBox { Content = "Allow local AI access for this session", IsChecked = main.McpEnabled };

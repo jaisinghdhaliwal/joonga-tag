@@ -26,12 +26,16 @@ final class Library: ObservableObject {
  @Published var loadingProgress: Double? = nil
  var displayedMediaOrder: [String] = []
  @Published var locationDrafts = [String: MapCoordinate]() { didSet { pendingVersion += 1 } }
+ @Published var removedLocationPaths = Set<String>() { didSet { pendingVersion += 1 } }
  @Published var workflowDrafts = [String: [String]]() { didSet { pendingVersion += 1 } }
  func hasPending(_ path: String) -> Bool {
-  drafts[path]?.isEmpty == false || locationDrafts[path] != nil || workflowDrafts[path] != nil
+  drafts[path]?.isEmpty == false || locationDrafts[path] != nil || removedLocationPaths.contains(path) || workflowDrafts[path] != nil
  }
  var pendingPaths: Set<String> {
-  Set(drafts.filter { !$0.value.isEmpty }.keys).union(locationDrafts.keys).union(workflowDrafts.keys)
+  Set(drafts.filter { !$0.value.isEmpty }.keys)
+   .union(locationDrafts.keys)
+   .union(removedLocationPaths)
+   .union(workflowDrafts.keys)
  }
  @Published var presets = [Preset]()
  @Published var showWorkflows = false
@@ -46,6 +50,9 @@ final class Library: ObservableObject {
  @Published var editing = true
  @Published var preserveFileModifyDate = JoongaTagStorage.bool(forKey: "PreserveFileModifyDate", default: true)
  @Published var keepOriginalBackups = JoongaTagStorage.bool(forKey: "KeepOriginalBackups", default: true)
+ @Published var autoReverseGeocode = JoongaTagStorage.bool(forKey: "AutoReverseGeocode", default: false) {
+  didSet { JoongaTagStorage.set(autoReverseGeocode, forKey: "AutoReverseGeocode") }
+ }
  @Published var activeTagProfileID = JoongaTagStorage.string(forKey: "ActiveTagProfile") ?? TagProfile.allID
  @Published var customTagProfiles: [TagProfile] = {
   guard let raw = JoongaTagStorage.object(forKey: "TagProfiles"),
@@ -744,6 +751,7 @@ struct Inspector: View {
           for url in library.editingTargets {
            library.drafts[url.path]=nil
            library.locationDrafts[url.path]=nil
+           library.removedLocationPaths.remove(url.path)
            library.workflowDrafts[url.path]=nil
            library.dateDSTPreferences[url.path]=nil
            library.pendingZoneOverrides[url.path]=nil
@@ -1124,12 +1132,17 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSToolbarDel
   edit.addItem(.separator())
   command(edit, "Copy Location", #selector(copyLocation), key: "c").keyEquivalentModifierMask = [.command, .shift]
   command(edit, "Paste Location", #selector(pasteLocation), key: "v").keyEquivalentModifierMask = [.command, .shift]
+  command(edit, "Remove Location", #selector(removeLocationMenu))
 
   let metadataMenu = addMenu("Metadata")
   command(metadataMenu, "Adjust Timestamps…", #selector(adjustTimestampsMenu))
   command(metadataMenu, "Parse Dates from Filenames…", #selector(parseFilenameDatesMenu))
   command(metadataMenu, "Sync File Dates to Capture Date…", #selector(syncFileDatesMenu))
-  command(metadataMenu, "Match GPX Track…", #selector(matchGPXMenu))
+  command(metadataMenu, "Match GPS Track…", #selector(matchGPXMenu))
+  command(metadataMenu, "Resolve Missing GPS…", #selector(resolveMissingGPSMenu))
+  command(metadataMenu, "Reverse Geocode Locations…", #selector(reverseGeocodeMenu))
+  command(metadataMenu, "Set Altitude & Heading…", #selector(altitudeHeadingMenu))
+  command(metadataMenu, "Remove Location", #selector(removeLocationMenu))
   metadataMenu.addItem(.separator())
   command(metadataMenu, "Batch Find & Replace…", #selector(batchFindReplaceMenu))
   command(metadataMenu, "Strip Metadata…", #selector(stripMetadataMenu))
@@ -1273,10 +1286,14 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSToolbarDel
  @objc private func pasteLocation() {
   if let point = library.pastedLocation() { library.stageLocation(point, targets: library.selectedTargets) }
  }
+ @objc private func removeLocationMenu() { library.removeLocation(for: library.selectedTargets) }
  @objc private func adjustTimestampsMenu() { library.adjustTimestamps(for: library.selectedTargets) }
  @objc private func parseFilenameDatesMenu() { library.showFilenameDateParser(for: library.selectedTargets) }
  @objc private func syncFileDatesMenu() { library.syncFileDatesToCaptureDate(for: library.selectedTargets) }
  @objc private func matchGPXMenu() { library.matchGPX(for: library.selectedTargets) }
+ @objc private func resolveMissingGPSMenu() { library.showResolveMissingGPS(for: library.selectedTargets) }
+ @objc private func reverseGeocodeMenu() { library.reverseGeocode(for: library.selectedTargets) }
+ @objc private func altitudeHeadingMenu() { library.showAltitudeAndHeading(for: library.selectedTargets) }
  @objc private func batchFindReplaceMenu() { library.showBatchFindReplace(for: library.selectedTargets) }
  @objc private func stripMetadataMenu() { library.showStripMetadata(for: library.selectedTargets) }
  @objc private func setCoverArtworkMenu() { library.stageCoverArtwork(for: library.selectedTargets) }
@@ -1314,9 +1331,10 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSToolbarDel
   case #selector(importFromPhotos): return workspaceAvailable && !library.mediaLoading
   case #selector(copyMetadata): return workspaceAvailable && library.mode == .transfer && library.matched > 0 && library.exif != nil
   case #selector(copyLocation): return workspaceAvailable && library.selectedLocation != nil
-  case #selector(pasteLocation): return workspaceAvailable && library.exif != nil && !library.selectedTargets.isEmpty
+  case #selector(pasteLocation), #selector(removeLocationMenu): return workspaceAvailable && library.exif != nil && !library.selectedTargets.isEmpty
   case #selector(adjustTimestampsMenu), #selector(parseFilenameDatesMenu), #selector(syncFileDatesMenu),
-       #selector(matchGPXMenu), #selector(batchFindReplaceMenu), #selector(stripMetadataMenu),
+       #selector(matchGPXMenu), #selector(resolveMissingGPSMenu), #selector(reverseGeocodeMenu), #selector(altitudeHeadingMenu),
+       #selector(batchFindReplaceMenu), #selector(stripMetadataMenu),
        #selector(assignICCMenu), #selector(removeICCMenu), #selector(extractThumbsMenu), #selector(removeThumbsMenu),
        #selector(importSidecarMenu), #selector(matchSidecarsMenu), #selector(exportSidecarsMenu),
        #selector(importCSVMenu), #selector(exportCSVMenu):

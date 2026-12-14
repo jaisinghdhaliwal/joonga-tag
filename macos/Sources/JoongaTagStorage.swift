@@ -29,7 +29,8 @@ enum JoongaTagStorage {
         current.merge(previous) { latest, _ in latest }
         let keys: Set<String> = ["CustomExifToolPath", "ShowPreviewOnLaunch", "DefaultExportsBookmark",
             "MapFavourites", "WorkspaceMapStyle", "MapShowsSelectedOnly", "PersonalPresets",
-            "PreserveFileModifyDate", "KeepOriginalBackups", "ActiveTagProfile", "TagProfiles"]
+            "PreserveFileModifyDate", "KeepOriginalBackups", "ActiveTagProfile", "TagProfiles",
+            "AutoReverseGeocode"]
         let migrated = current.filter { keys.contains($0.key) || $0.key.hasPrefix("MediaColumns") }
             .mapValues { value in (value as? Data)?.base64EncodedString() as Any? ?? value }
         persist(migrated)

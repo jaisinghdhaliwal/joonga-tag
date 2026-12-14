@@ -136,6 +136,62 @@ try
     var foundBackups = OriginalBackupSupport.FindBackups([backupTarget]);
     Check(foundBackups.Length == 1 && foundBackups[0].EndsWith("backup_test.jpg_original", StringComparison.Ordinal),
         "backup discovery finds _original files only with existing companions");
+
+    var kmlPath = Path.Combine(root, "track.kml");
+    File.WriteAllText(kmlPath, """
+        <kml xmlns="http://www.opengis.net/kml/2.2" xmlns:gx="http://www.google.com/kml/ext/2.2">
+          <Document><Placemark><gx:Track>
+            <when>2026-07-19T10:00:00Z</when>
+            <when>2026-07-19T10:02:00Z</when>
+            <gx:coord>179.0 50.0 100</gx:coord>
+            <gx:coord>-179.0 52.0 200</gx:coord>
+          </gx:Track></Placemark></Document>
+        </kml>
+        """);
+    var kmlTrack = GeoTrack.Load(kmlPath);
+    var kmlMatch = kmlTrack.LocationAt(new DateTime(2026, 7, 19, 10, 1, 0, DateTimeKind.Utc));
+    Check(kmlMatch is not null && Math.Abs(kmlMatch.Latitude - 51.0) < 0.0001 &&
+        Math.Abs(Math.Abs(kmlMatch.Longitude) - 180.0) < 0.0001 &&
+        kmlMatch.Altitude is { } kmlAlt && Math.Abs(kmlAlt - 150.0) < 0.1,
+        "KML gx:Track parses lon/lat/alt and interpolates across the antimeridian");
+
+    var nmeaPath = Path.Combine(root, "track.nmea");
+    File.WriteAllText(nmeaPath, """
+        $GPGGA,100000.00,5130.0000,N,00006.0000,W,1,08,0.9,45.5,M,47.0,M,,*00
+        $GPRMC,100000.00,A,5130.0000,N,00006.0000,W,0.0,0.0,190726,,,A*00
+        $GPRMC,100100.00,V,0000.0000,N,00000.0000,E,0.0,0.0,190726,,,N*00
+        """);
+    var nmeaTrack = GeoTrack.Load(nmeaPath);
+    var nmeaMatch = nmeaTrack.LocationAt(new DateTime(2026, 7, 19, 10, 0, 0, DateTimeKind.Utc));
+    Check(nmeaMatch is not null && Math.Abs(nmeaMatch.Latitude - 51.5) < 0.0001 &&
+        Math.Abs(nmeaMatch.Longitude + 0.1) < 0.0001 && nmeaMatch.Altitude is { } nmeaAlt && Math.Abs(nmeaAlt - 45.5) < 0.1 &&
+        nmeaTrack.LocationAt(new DateTime(2026, 7, 19, 10, 1, 0, DateTimeKind.Utc)) is null,
+        "NMEA parses valid RMC+GGA coordinates/altitude and ignores invalid fixes");
+
+    var anchors = new[]
+    {
+        new GeoAnchor("a.jpg", "a.jpg", new DateTime(2026, 7, 19, 10, 0, 0, DateTimeKind.Utc), 50.0, 10.0, 100.0),
+        new GeoAnchor("b.jpg", "b.jpg", new DateTime(2026, 7, 19, 10, 10, 0, DateTimeKind.Utc), 52.0, 12.0, 200.0)
+    };
+    var resolvedMissing = MissingLocationResolver.Resolve(
+        [("mid.jpg", new DateTime(2026, 7, 19, 10, 5, 0, DateTimeKind.Utc)),
+         ("far.jpg", new DateTime(2026, 7, 19, 12, 0, 0, DateTimeKind.Utc))],
+        anchors, maxGapSeconds: 900, interpolate: true);
+    Check(resolvedMissing.ContainsKey("mid.jpg") && Math.Abs(resolvedMissing["mid.jpg"].Latitude - 51.0) < 0.0001 &&
+        !resolvedMissing.ContainsKey("far.jpg"),
+        "missing GPS resolver interpolates within gap and skips out-of-range files");
+
+    var addr = new ResolvedAddress("Soho", "London", "England", "United Kingdom", "GB");
+    var imgAddr = addr.StagedEdits(false, new Dictionary<string, string> { ["IPTC:City"] = "Existing" }, overwriteExisting: false);
+    var vidAddr = addr.StagedEdits(true, new Dictionary<string, string>(), overwriteExisting: true);
+    Check(imgAddr["XMP-photoshop:City"] == "London" && !imgAddr.ContainsKey("IPTC:City") &&
+        vidAddr["XMP-photoshop:Country"] == "United Kingdom" && !vidAddr.ContainsKey("IPTC:Country-PrimaryLocationName"),
+        "reverse-geocoded address mapping respects video XMP-only and overwriteExisting");
+
+    Check(GeoLocationTools.ParseAltitude(new Dictionary<string, string> { ["EXIF:GPSAltitude"] = "12.5 m", ["EXIF:GPSAltitudeRef"] = "Below Sea Level" }) == -12.5 &&
+        GeoLocationTools.ParseHeading(new Dictionary<string, string> { ["EXIF:GPSImgDirection"] = "365.5" }) == 5.5 &&
+        GeoLocationTools.RemoveLocationOperations.All(WorkflowRules.Valid),
+        "altitude below sea level, heading normalization, and GPS removal operations validate");
     var executable=args.FirstOrDefault()??ExifService.Find(null);
     if(executable is not null)
     {
@@ -287,6 +343,34 @@ try
         var afterStrip = await exif.ReadAsync(phase1Jpg);
         Check(!afterStrip.ContainsKey("GPS:GPSLatitude") && afterStrip.GetValueOrDefault("XMP-dc:Title") == "Keep Title",
             "GPS strip removes location while preserving descriptive tags");
+
+        var altHeadingOps = GeoLocationTools.AltitudeAndHeadingEdits(-12.5, false, 245.5, false, false, (51.5, -0.1))
+            .Select(kv => $"-{kv.Key}={kv.Value}")
+            .Concat(["-EXIF:GPSLatitude#=51.5000000", "-EXIF:GPSLatitudeRef=N", "-EXIF:GPSLongitude#=0.1000000", "-EXIF:GPSLongitudeRef=W"]);
+        Check((await exif.WriteAsync(phase1Jpg, altHeadingOps, preserveFileModifyDate: true, keepOriginalBackups: false)).Success,
+            "write altitude below sea level and heading to JPEG");
+        var readAltHeading = await exif.ReadAsync(phase1Jpg);
+        Check(Math.Abs((GeoLocationTools.ParseAltitude(readAltHeading) ?? 0) + 12.5) < 0.05 &&
+            Math.Abs((GeoLocationTools.ParseHeading(readAltHeading) ?? 0) - 245.5) < 0.05,
+            "altitude and heading round-trip cleanly on JPEG");
+        Check((await exif.WriteAsync(phase1Jpg, GeoLocationTools.RemoveLocationOperations, preserveFileModifyDate: true, keepOriginalBackups: false)).Success,
+            "remove GPS location tags");
+        var afterRemoveLoc = await exif.ReadAsync(phase1Jpg);
+        Check(!afterRemoveLoc.ContainsKey("GPS:GPSLatitude") && !afterRemoveLoc.ContainsKey("GPS:GPSImgDirection") &&
+            afterRemoveLoc.GetValueOrDefault("XMP-dc:Title") == "Keep Title",
+            "remove location clears GPS/altitude/heading while keeping Title");
+
+        var geoMp4 = Path.Combine(root, "geo.mp4");
+        File.Copy(Path.Combine(AppContext.BaseDirectory, "Fixtures", "sample.mp4"), geoMp4);
+        var mp4AltHeading = GeoLocationTools.AltitudeAndHeadingEdits(120.0, false, 90.0, false, true, (51.5, -0.1))
+            .Select(kv => $"-{kv.Key}={kv.Value}");
+        Check((await exif.WriteAsync(geoMp4, mp4AltHeading, preserveFileModifyDate: true, keepOriginalBackups: false)).Success,
+            "write 3D GPSCoordinates and heading to MP4");
+        var readGeoMp4 = await exif.ReadAsync(geoMp4);
+        Check(readGeoMp4.ContainsKey("Keys:GPSCoordinates") &&
+            Math.Abs((GeoLocationTools.ParseAltitude(readGeoMp4) ?? 0) - 120.0) < 0.05 &&
+            Math.Abs((GeoLocationTools.ParseHeading(readGeoMp4) ?? 0) - 90.0) < 0.05,
+            "MP4 3D GPSCoordinates, altitude, and heading round-trip cleanly");
     }
     else Console.WriteLine("SKIP ExifTool integration: pass the executable path to enable it.");
     Console.WriteLine($"{passed} checks passed.");

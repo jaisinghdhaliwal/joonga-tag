@@ -49,7 +49,7 @@ public sealed partial class MainWindow
     private MapPane? mapPane;
     private bool syncingMedia;
     private string[] PendingPaths => drafts.Where(pair=>pair.Value.Count>0).Select(pair=>pair.Key)
-        .Concat(locationDrafts.Keys).Concat(workflowDrafts.Keys).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        .Concat(locationDrafts.Keys).Concat(removedLocationPaths).Concat(workflowDrafts.Keys).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
 
     private void InitializeModes()
     {
@@ -202,15 +202,17 @@ public sealed partial class MainWindow
         copyLocation.Click+=(_,_)=>CopySelectedLocation();
         var pasteLocation = new MenuItem{Header="Paste location",InputGestureText="Ctrl+Shift+V"};
         pasteLocation.Click+=(_,_)=>PasteSelectedLocation();
+        var removeLocation = new MenuItem{Header="Remove location"};
+        removeLocation.Click+=(_,_)=>RemoveLocation(SelectedPaths);
         var remove = new MenuItem{Header="Remove from list",InputGestureText="Delete"};
         remove.Click+=(_,_)=>RemoveSelectedMedia();
-        foreach(var item in new[]{quick,open,reveal,copyPath,copyNames,workflow,metadata,copyLocation,pasteLocation,remove})menu.Items.Add(item);
+        foreach(var item in new[]{quick,open,reveal,copyPath,copyNames,workflow,metadata,copyLocation,pasteLocation,removeLocation,remove})menu.Items.Add(item);
         menu.Opened+=(_,_)=>
         {
             quick.IsEnabled=open.IsEnabled=reveal.IsEnabled=copyPath.IsEnabled=copyNames.IsEnabled=workflow.IsEnabled=remove.IsEnabled=!busy&&mediaSelection.Count>0;
             metadata.IsEnabled = !busy && exif is not null && mediaSelection.Count > 0;
             copyLocation.IsEnabled=!busy&&SelectedMapPoint() is not null;
-            pasteLocation.IsEnabled=!busy&&exif is not null&&mediaSelection.Count>0;
+            pasteLocation.IsEnabled=removeLocation.IsEnabled=!busy&&exif is not null&&mediaSelection.Count>0;
         };
         mediaList.ContextMenu=menu;
         mediaStripes.Background=UI.Stripes();
@@ -362,7 +364,13 @@ public sealed partial class MainWindow
         if(!transfer){ApplyMediaColumns();LayoutMediaPanes();}
         if(value==WorkspaceMode.Map&&mapPane is null)
         {
-            mapPane=new MapPane(settings,SaveSettings,SelectedMapPoint,StageLocation,SelectMapFiles);
+            mapPane=new MapPane(settings,SaveSettings,SelectedMapPoint,StageLocation,SelectMapFiles)
+            {
+                ReverseGeocodeRequested = async () => await ReverseGeocodeAsync(SelectedPaths),
+                ResolveMissingGpsRequested = async () => await ResolveMissingGpsAsync(SelectedPaths),
+                AltitudeHeadingRequested = () => SetAltitudeAndHeading(SelectedPaths),
+                RemoveLocationRequested = () => RemoveLocation(SelectedPaths)
+            };
             Grid.SetColumn(mapPane,2);mediaWorkspace.Children.Add(mapPane);
         }
         if(mapPane is not null)mapPane.Visibility=value==WorkspaceMode.Map?Visibility.Visible:Visibility.Collapsed;
@@ -501,7 +509,7 @@ public sealed partial class MainWindow
 
     private void DropDrafts(string path)
     {
-        drafts.Remove(path);locationDrafts.Remove(path);workflowDrafts.Remove(path);
+        drafts.Remove(path);locationDrafts.Remove(path);removedLocationPaths.Remove(path);workflowDrafts.Remove(path);
         dateDstPreferences.Remove(path);pendingZoneOverrides.Remove(path);
     }
 
@@ -535,14 +543,15 @@ public sealed partial class MainWindow
     private void UpdatePendingRows()
     {
         var pending=PendingPaths.ToHashSet(StringComparer.OrdinalIgnoreCase);
-        foreach(var item in mediaItems)item.SetDraft(pending.Contains(item.Path), locationDrafts.GetValueOrDefault(item.Path));
+        foreach(var item in mediaItems)
+            item.SetDraft(pending.Contains(item.Path), locationDrafts.GetValueOrDefault(item.Path), removedLocationPaths.Contains(item.Path));
     }
 
     private GeoPoint? SelectedMapPoint() => mediaSelection.Count==1
         ? mediaItems.FirstOrDefault(item=>mediaSelection.Contains(item.Path))?.EffectiveLocation : null;
 
     private GeoPoint? SelectedLocation() => mode!=WorkspaceMode.Transfer?SelectedMapPoint()
-        : SelectedPaths is [var path]?locationDrafts.GetValueOrDefault(path)??inspector.LocationFor(path):null;
+        : SelectedPaths is [var path]?(locationDrafts.GetValueOrDefault(path)??(removedLocationPaths.Contains(path)?null:inspector.LocationFor(path))):null;
 
     private void SetMediaClipboard(string value)
     {
@@ -574,9 +583,14 @@ public sealed partial class MainWindow
     private void StageLocation(string[] paths, double latitude, double longitude)
     {
         if(busy||exif is null||paths.Length==0||!(latitude is >= -90 and <= 90&&longitude is >= -180 and <= 180))return;
-        foreach(var path in paths)locationDrafts[path]=new GeoPoint(path,latitude,longitude);
+        foreach(var path in paths)
+        {
+            removedLocationPaths.Remove(path);
+            locationDrafts[path]=new GeoPoint(path,latitude,longitude);
+        }
         status.Text=$"Location staged for {paths.Length} files";
         UpdatePending();UpdateMap();
+        if (settings.AutoReverseGeocode) _ = AutoReverseGeocodeAsync(paths, latitude, longitude);
     }
 
     private void NavigateMedia(int offset)
@@ -615,7 +629,21 @@ public sealed partial class MainWindow
     private void UpdateMap(bool focus=false)
     {
         if(mode!=WorkspaceMode.Map||mapPane is null)return;
-        mapPane.SetFiles(mediaItems.Select(item=>item.EffectiveLocation).OfType<GeoPoint>().ToArray(),
+        var points = mediaItems.Select(item =>
+        {
+            if (item.EffectiveLocation is not { } pt) return null;
+            if (drafts.TryGetValue(item.Path, out var map) &&
+                (map.TryGetValue("EXIF:GPSImgDirection#", out var rawHdg) ||
+                 map.TryGetValue("EXIF:GPSImgDirection", out rawHdg) ||
+                 map.TryGetValue("XMP-exif:GPSImgDirection#", out rawHdg) ||
+                 map.TryGetValue("XMP-exif:GPSImgDirection", out rawHdg)))
+            {
+                var hdg = rawHdg.Length == 0 ? (double?)null : GeoLocationTools.ParseHeading(new Dictionary<string, string> { ["EXIF:GPSImgDirection"] = rawHdg });
+                return pt with { Heading = hdg };
+            }
+            return pt;
+        }).OfType<GeoPoint>().ToArray();
+        mapPane.SetFiles(points,
             mediaSelection.ToHashSet(StringComparer.OrdinalIgnoreCase), locationDrafts.Keys.ToHashSet(StringComparer.OrdinalIgnoreCase), !busy&&exif is not null, focus);
     }
 
@@ -638,9 +666,9 @@ internal sealed class WorkspaceMedia(string path) : INotifyPropertyChanged
     public Dictionary<string,string> Tags { get; private set; }=[];
     public GeoPoint? Location { get; private set; }
     private GeoPoint? draftLocation;
-    private bool pending, thumbnailRequested;
+    private bool pending, removedLocation, thumbnailRequested;
     private string? readError;
-    public GeoPoint? EffectiveLocation=>draftLocation??Location;
+    public GeoPoint? EffectiveLocation => draftLocation ?? (removedLocation ? null : Location);
     public ImageSource? Thumbnail { get; private set; }
     public int TagCount=>Tags.Keys.Count(tag=>tag!="SourceFile"&&!tag.StartsWith("System:")&&!tag.StartsWith("ExifTool:"));
     public string Make=>Tag("Make");
@@ -669,7 +697,7 @@ internal sealed class WorkspaceMedia(string path) : INotifyPropertyChanged
         Tags.FirstOrDefault(pair=>pair.Key.EndsWith(":"+name,StringComparison.Ordinal)).Value).FirstOrDefault(value=>!string.IsNullOrWhiteSpace(value)&&!value.Trim().StartsWith("0000:00:00",StringComparison.Ordinal))??"";
     public void SetMetadata(Dictionary<string,string> tags,GeoPoint? point){Tags=tags;Location=point;readError=null;Changed();}
     public void SetReadError(string message){readError=message;Changed();}
-    public void SetDraft(bool hasDraft,GeoPoint? point){if(pending!=hasDraft||draftLocation!=point){pending=hasDraft;draftLocation=point;Changed();}}
+    public void SetDraft(bool hasDraft,GeoPoint? point,bool isRemovedLocation=false){if(pending!=hasDraft||draftLocation!=point||removedLocation!=isRemovedLocation){pending=hasDraft;draftLocation=point;removedLocation=isRemovedLocation;Changed();}}
     public async void LoadThumbnail(){if(thumbnailRequested)return;thumbnailRequested=true;Thumbnail=await Thumbnails.Load(Path,96);Changed();}
     private void Changed()=>PropertyChanged?.Invoke(this,new PropertyChangedEventArgs(null));
 }

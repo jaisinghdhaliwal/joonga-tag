@@ -78,6 +78,12 @@ function addPhotoPin(group) {
 
     const stack = document.createElement("div");
     stack.className = "photo-pin-stack";
+    if (group.length === 1 && typeof file.heading === "number" && Number.isFinite(file.heading)) {
+        const cone = document.createElement("div");
+        cone.className = "photo-pin-heading";
+        cone.style.transform = "rotate(" + file.heading + "deg)";
+        stack.append(cone);
+    }
     stack.append(tile);
     if (group.length > 1) {
         const count = document.createElement("span");

@@ -6,6 +6,7 @@ struct LocationPin: Identifiable {
     let title: String
     let coordinate: CLLocationCoordinate2D
     var staged = false
+    var heading: Double? = nil
 
     var fileURL: URL? { id.hasPrefix("/") ? URL(fileURLWithPath: id) : nil }
 }
@@ -38,6 +39,7 @@ private struct PhotoMapPin: View {
 
 private final class PhotoMapAnnotationView: MKAnnotationView {
     static let size: CGFloat = 44
+    private let headingLayer = CAShapeLayer()
     private let cardLayer = CALayer()
     private let imageLayer = CALayer()
     private let stagedDot = CALayer()
@@ -47,7 +49,22 @@ private final class PhotoMapAnnotationView: MKAnnotationView {
         super.init(annotation: annotation, reuseIdentifier: reuseIdentifier)
         frame.size = NSSize(width: Self.size, height: Self.size)
         wantsLayer = true
+        layer?.masksToBounds = false
         clusteringIdentifier = "PhotoCluster"
+
+        let coneSize: CGFloat = 88
+        let center = CGPoint(x: coneSize / 2, y: coneSize / 2)
+        let conePath = CGMutablePath()
+        conePath.move(to: center)
+        // North is +pi/2 in non-flipped Core Animation coordinates.
+        conePath.addArc(center: center, radius: coneSize / 2, startAngle: .pi * 0.32, endAngle: .pi * 0.68, clockwise: false)
+        conePath.closeSubpath()
+        headingLayer.bounds = CGRect(x: 0, y: 0, width: coneSize, height: coneSize)
+        headingLayer.position = CGPoint(x: Self.size / 2, y: Self.size / 2)
+        headingLayer.path = conePath
+        headingLayer.fillColor = NSColor.systemBlue.withAlphaComponent(0.28).cgColor
+        headingLayer.isHidden = true
+        layer?.addSublayer(headingLayer)
 
         cardLayer.frame = CGRect(x: 0, y: 0, width: Self.size, height: Self.size)
         cardLayer.backgroundColor = NSColor.white.cgColor
@@ -83,12 +100,19 @@ private final class PhotoMapAnnotationView: MKAnnotationView {
         currentURL = nil
         imageLayer.contents = nil
         stagedDot.isHidden = true
+        headingLayer.isHidden = true
     }
 
     func configure(_ pin: WorkspaceMapView.MediaAnnotation) {
         annotation = pin
         clusteringIdentifier = "PhotoCluster"
         stagedDot.isHidden = !pin.staged
+        if let heading = pin.heading {
+            headingLayer.isHidden = false
+            headingLayer.transform = CATransform3DMakeRotation(-CGFloat(heading) * .pi / 180.0, 0, 0, 1)
+        } else {
+            headingLayer.isHidden = true
+        }
         displayPriority = .defaultHigh
         collisionMode = .rectangle
         let label = pin.title ?? ""
@@ -367,10 +391,12 @@ struct WorkspaceMapView: NSViewRepresentable {
     final class MediaAnnotation: MKPointAnnotation {
         let id: String
         let staged: Bool
+        let heading: Double?
         let url: URL?
         init(_ pin: LocationPin) {
             id = pin.id
             staged = pin.staged
+            heading = pin.heading
             url = pin.fileURL
             super.init()
             coordinate = pin.coordinate
@@ -387,7 +413,9 @@ struct WorkspaceMapView: NSViewRepresentable {
         private var pinSignature: [String] = []
 
         func update(pins: [LocationPin], on map: MKMapView) {
-            let signature = pins.map { "\($0.id)|\($0.coordinate.latitude)|\($0.coordinate.longitude)|\($0.staged)" }
+            let signature = pins.map {
+                "\($0.id)|\($0.coordinate.latitude)|\($0.coordinate.longitude)|\($0.staged)|\($0.heading.map { String(format: "%.1f", $0) } ?? "")"
+            }
             guard signature != pinSignature else { return }
             pinSignature = signature
             map.removeAnnotations(mediaPins)

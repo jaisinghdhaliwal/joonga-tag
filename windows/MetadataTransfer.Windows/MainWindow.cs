@@ -29,6 +29,7 @@ public sealed partial class MainWindow : Window
     private readonly Button previewPaneButton = new();
     private readonly StackPanel folderCommands = UI.Horizontal();
     private readonly Dictionary<string,Dictionary<string,string>> drafts=new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> removedLocationPaths=new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string,Dictionary<string,string>> inspectedDocuments=new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string,bool> dateDstPreferences=new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string,string> pendingZoneOverrides=new(StringComparer.OrdinalIgnoreCase);
@@ -238,6 +239,7 @@ public sealed partial class MainWindow : Window
         AddAction(menu,"Clear all files",ClearFiles,clearFiles.IsEnabled);
         AddAction(menu,"Copy location",CopySelectedLocation,!busy&&SelectedLocation() is not null,"Ctrl+Shift+C");
         AddAction(menu,"Paste location",PasteSelectedLocation,!busy&&exif is not null&&SelectedPaths.Length>0,"Ctrl+Shift+V");
+        AddAction(menu,"Remove location",()=>RemoveLocation(SelectedPaths),!busy&&exif is not null&&SelectedPaths.Length>0);
         AddAction(menu, "Quick preview", Preview, SelectedPaths.Length > 0, "Space");
         AddAction(menu, "Previous file", () => Navigate(-1), !busy && (mode!=WorkspaceMode.Transfer?mediaItems.Count>0:NavigationTarget(-1) is not null), "Ctrl+Alt+[");
         AddAction(menu, "Next file", () => Navigate(1), !busy && (mode!=WorkspaceMode.Transfer?mediaItems.Count>0:NavigationTarget(1) is not null), "Ctrl+Alt+]");
@@ -561,7 +563,7 @@ public sealed partial class MainWindow : Window
     {
         var paths=SelectedPaths;
         inspector.SetPending(paths.Sum(path=>(drafts.GetValueOrDefault(path)?.Count??0)+
-            (workflowDrafts.GetValueOrDefault(path)?.Count??0)+(locationDrafts.ContainsKey(path)?1:0)));
+            (workflowDrafts.GetValueOrDefault(path)?.Count??0)+(locationDrafts.ContainsKey(path)||removedLocationPaths.Contains(path)?1:0)));
         var locations=paths.Where(locationDrafts.ContainsKey).Select(path=>locationDrafts[path]).ToArray();
         inspector.SetPendingLocation(locations);
         var pending=PendingPaths.Length;
@@ -575,7 +577,8 @@ public sealed partial class MainWindow : Window
     {
         if(busy||exif is not ExifService tool)return;
         var changes=PendingPaths.ToDictionary(path=>path,path=>(
-            Operations:(workflowDrafts.GetValueOrDefault(path)??[]).Concat(
+            Operations:(locationDrafts.ContainsKey(path)||!removedLocationPaths.Contains(path)?Array.Empty<string>():GeoLocationTools.RemoveLocationOperations)
+                .Concat(workflowDrafts.GetValueOrDefault(path)??[]).Concat(
                 TagValueSupport.ExpandWriteOperations(
                     (drafts.GetValueOrDefault(path)??[]).OrderBy(kv=>kv.Key).Select(kv=>$"-{kv.Key}={kv.Value}"))).ToArray(),
             Location:locationDrafts.GetValueOrDefault(path)),StringComparer.OrdinalIgnoreCase);

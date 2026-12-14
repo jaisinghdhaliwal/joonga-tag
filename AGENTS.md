@@ -104,6 +104,12 @@ changes; do not stop at a technically functional layout.
   and stages the effective UTC offset across EXIF/XMP/QuickTime tags (`Keys:CreationDate`
   with offset and UTC-converted QuickTime/Track tags on video, plus existing
   MakerNote DST tags when present).
+- Geotagging supports multi-format GPS tracks (`.gpx`, `.kml`, `.nmea`),
+  missing GPS interpolation from timestamped neighbours, reverse geocoding
+  (manual batch or optional **Auto-fill address when pinning on map** via
+  `CLGeocoder` on macOS and Photon on Windows), altitude/heading editing and
+  compass-cone pins, and staged **Remove Location** without changing media
+  until **Save Changes**.
 
 ### Workspaces
 
@@ -179,6 +185,12 @@ transforms and `_original` backup discovery) live in `macos/Sources/MetadataTool
 and `windows/MetadataTransfer.Core/MetadataTools.cs`, with UI in
 `macos/Sources/TagEditors.swift`, `macos/Sources/MetadataToolsUI.swift`, and
 `windows/MetadataTransfer.Windows/MetadataToolsDialogs.cs`.
+Phase 2 geotagging tools (GPX/KML/NMEA track parsing, missing-GPS
+interpolation, reverse-geocoded address mapping, and altitude/heading/removal
+helpers) live in `macos/Sources/GeoTools.swift` and
+`windows/MetadataTransfer.Core/GeoTools.cs`, with UI in
+`macos/Sources/GeoToolsUI.swift` and
+`windows/MetadataTransfer.Windows/GeoToolsDialogs.cs`.
 
 ### macOS
 
@@ -267,6 +279,31 @@ and `windows/MetadataTransfer.Core/MetadataTools.cs`, with UI in
 | Windows ARM64 | `.\\windows\\Build.ps1 -Runtime win-arm64` | Same core checks; confirm native visual/runtime behaviour on ARM hardware. |
 
 ### Current state (2026-12-14)
+
+- Implemented Phase 2 of MetaImage/MetaVideo feature parity (Geotagging & Map
+  Suite) across macOS and Windows, keeping map and menu UI uncluttered:
+  - **Multi-format GPS tracks & altitude:** extended track matching to parse
+    GPX (`<ele>`), KML (`<gx:Track>` / `<Placemark>`), and NMEA (`$GPRMC` /
+    `$GPGGA`) logs, staging coordinates and optional altitude (`GPSAltitude` /
+    `Keys:GPSCoordinates`).
+  - **Missing GPS interpolation & reverse geocoding:** added **Resolve Missing
+    GPS…** (timestamp-weighted interpolation from neighbouring geotagged files
+    within a configurable max gap), **Reverse Geocode Selected/Locations…**
+    (batch preview writing IPTC/XMP City, State/Province, Country, Country
+    Code, and Location; `CLGeocoder` on macOS, Photon reverse API on Windows),
+    and a Settings + Map Options toggle **Auto-fill address when pinning on map**.
+  - **Altitude, heading & location removal:** added **Set Altitude & Heading…**
+    (writing 3D coordinates and `EXIF:GPSImgDirection#` on images /
+    `XMP-exif:GPSImgDirection#` on videos), rotated directional heading wedges
+    on single-file map pins (`CAShapeLayer` on macOS, CSS conic cone on
+    Windows), and staged **Remove Location** across Map Options, Edit,
+    Metadata, and file context menus.
+  - Verified locally on macOS: universal `arm64` + `x86_64` build (`Assets.car`,
+    ExifTool `13.64`, strict `codesign` pass), 14 Phase 2 Swift unit +
+    ExifTool round-trip checks (KML, NMEA, interpolation, reverse-geocode tag
+    mapping, JPEG/MP4 3D GPS & heading, location removal), and 39 Phase 1
+    Swift regression checks. Windows `MetadataTransfer.Tests`, UI smoke test,
+    and CI runs are pending push/verification.
 
 - Implemented Phase 1 of MetaImage/MetaVideo feature parity across macOS and
   Windows while keeping the workspace chrome minimal:
