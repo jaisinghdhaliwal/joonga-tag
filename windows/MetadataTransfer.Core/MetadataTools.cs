@@ -382,7 +382,7 @@ public static partial class FilenameDateParser
         if (!order.Contains("MM") || !order.Contains("dd") || (!order.Contains("yyyy") && !order.Contains("yy")))
             return null;
 
-        Match match;
+        System.Text.RegularExpressions.Match match;
         try { match = Regex.Match(stem, pattern.ToString()); }
         catch (ArgumentException) { return null; }
         if (!match.Success) return null;
