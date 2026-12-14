@@ -133,5 +133,6 @@ if [[ -f "$exiftool_dir/README" ]]; then
     cp "$exiftool_dir/README" "$resources/exiftool/README"
 fi
 
+touch "$app"
 xattr -cr "$app" 2>/dev/null || true
 codesign --force --sign - "$app"

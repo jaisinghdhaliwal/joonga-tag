@@ -289,8 +289,9 @@ and `windows/MetadataTransfer.Core/MetadataTools.cs`, with UI in
   - **Saving options & build tooling:** added **Settings → Saving** toggles for
     `PreserveFileModifyDate` (`-P`) and `KeepOriginalBackups` (`-overwrite_original`),
     normalized ExifTool JSON array readback as comma-separated text, and updated
-    `macos/build.command` to resolve Xcode `DEVELOPER_DIR` before `swiftc` and
-    clear FileProvider extended attributes before ad-hoc signing.
+    `macos/build.command` to resolve Xcode `DEVELOPER_DIR` before `swiftc`,
+    touch the `.app` bundle directory timestamp, and clear FileProvider
+    extended attributes before ad-hoc signing.
 - Verified locally on macOS: universal `arm64` + `x86_64` build (`Assets.car`,
   ExifTool `13.64`, strict `codesign` pass), and 39 standalone Swift unit +
   ExifTool round-trip checks (including keywords, multi-line descriptions,
