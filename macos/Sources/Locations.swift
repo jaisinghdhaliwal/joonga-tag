@@ -249,7 +249,7 @@ func aggregateMetadata(_ documents: [[String: Any]], referenceDocuments: [[Strin
     // Reference files contribute available tags, never values for the edit targets.
     let keys = (documents + referenceDocuments).reduce(into: Set<String>()) { $0.formUnion($1.keys) }
     let otherRows = keys.filter { cameraTagName($0) == nil && visibleInspectionTag($0) }.sorted().map { key in
-        let values = documents.map { $0[key].map { String(describing: $0) } ?? "—" }
+        let values = documents.map { $0[key].map { TagValueSupport.formatExifValue($0) } ?? "—" }
         let mixed = Set(values).count > 1
         let value = mixed ? "Multiple values" : values.first ?? "—"
         let parts = key.components(separatedBy: ":")

@@ -87,6 +87,55 @@ try
     Check(canonOff.Edits["Canon:DaylightSavings"] == "Off" &&
         canonOff.Edits["ExifIFD:OffsetTimeOriginal"] == "+00:00",
         "toggling DST off updates existing MakerNote DST and EXIF offsets");
+
+    Check(FilenameDateParser.Parse("IMG_20250412_143022.jpg") == "2025:04:12 14:30:22" &&
+        FilenameDateParser.Parse("PXL_20250412_143022123.jpg") == "2025:04:12 14:30:22" &&
+        FilenameDateParser.Parse("Screenshot 2025-04-12 at 09.05.01.png") == "2025:04:12 09:05:01" &&
+        FilenameDateParser.Parse("IMG-20250412-WA0001.jpg", "18:30:00") == "2025:04:12 18:30:00" &&
+        FilenameDateParser.Parse("bad-2025-02-30.jpg") is null &&
+        FilenameDateParser.Parse("trip_12-04-2025_0815.jpg", "12:00:00", "dd-MM-yyyy_HHmm") == "2025:04:12 08:15:00",
+        "filename date parser handles standard, date-only, invalid calendar dates, and custom formats");
+
+    var mergedKeywords = TagValueSupport.MergeKeywordDelta(["London", "Night"], ["Street", "london"], ["Night"]);
+    Check(TagValueSupport.JoinKeywords(mergedKeywords) == "London, Street" &&
+        TagValueSupport.IsKeywordTag("XMP-dc:Subject") &&
+        TagValueSupport.IsMultilineTag("XMP-dc:Description") &&
+        TagValueSupport.IsRatingTag("XMP-xmp:Rating") &&
+        TagValueSupport.IsLabelTag("XMP-xmp:Label") &&
+        TagValueSupport.EnumOptions("EXIF:Orientation")?.Length == 8,
+        "tag value helpers merge keyword deltas and classify tag types");
+
+    using (var jsonArr = JsonDocument.Parse("[\"one\", \"two\"]"))
+        Check(TagValueSupport.FormatExifValue(jsonArr.RootElement) == "one, two", "JSON arrays format as comma-separated strings");
+
+    var stripOpts = new MetadataStripOptions(GpsAndLocation: true, IccProfile: true);
+    Check(stripOpts.Operations().All(WorkflowRules.Valid) &&
+        stripOpts.Operations().Contains("-gps:all=") &&
+        stripOpts.Operations().Contains("-ICC_Profile=") &&
+        new MetadataStripOptions(StripAll: true).Operations().SequenceEqual(["-all="]),
+        "strip metadata presets generate valid ExifTool operations");
+
+    Check(BatchTextTransform.Apply("Summer Trip 2024", BatchTextTransformMode.Replace, "trip", "Holiday", false, false) == "Summer Holiday 2024" &&
+        BatchTextTransform.Apply("IMG_001", BatchTextTransformMode.Replace, @"_\d+$", "_edit", true, true) == "IMG_edit" &&
+        BatchTextTransform.Apply("Caption", BatchTextTransformMode.Append, "", " (RAW)", false, false) == "Caption (RAW)" &&
+        BatchTextTransform.Apply("Caption", BatchTextTransformMode.Prepend, "", "[OK] ", false, false) == "[OK] Caption" &&
+        BatchTextTransform.Apply("Same", BatchTextTransformMode.Replace, "Missing", "X", false, false) is null,
+        "batch text transform supports replace, regex, append, and prepend");
+
+    var minimalProfile = TagProfile.BuiltIn.Single(p => p.Id == TagProfile.MinimalId);
+    Check(TagCatalog.Search("rating").Any(t => t.Tag == "XMP-xmp:Rating") &&
+        minimalProfile.Allows("XMP-xmp:Rating", "Rating", "Descriptive", new HashSet<string>()) &&
+        !minimalProfile.Allows("ExifIFD:ISO", "ISO", "Capture Settings", new HashSet<string>()) &&
+        minimalProfile.Allows("ExifIFD:ISO", "ISO", "Capture Settings", new HashSet<string> { "ExifIFD:ISO" }),
+        "tag catalog search and tag visibility profiles filter tags while respecting pinned tags");
+
+    var backupTarget = Path.Combine(root, "backup_test.jpg");
+    File.WriteAllText(backupTarget, "a");
+    File.WriteAllText(backupTarget + "_original", "b");
+    File.WriteAllText(Path.Combine(root, "orphan_original"), "c");
+    var foundBackups = OriginalBackupSupport.FindBackups([backupTarget]);
+    Check(foundBackups.Length == 1 && foundBackups[0].EndsWith("backup_test.jpg_original", StringComparison.Ordinal),
+        "backup discovery finds _original files only with existing companions");
     var executable=args.FirstOrDefault()??ExifService.Find(null);
     if(executable is not null)
     {
@@ -211,6 +260,33 @@ try
         Check(readShiftedMp4.GetValueOrDefault("Keys:CreationDate") == "2024:10:03 02:21:40+05:30" &&
             readShiftedMp4.GetValueOrDefault("QuickTime:CreateDate") == "2024:10:02 20:51:40",
             "MP4 time zone change updates UTC QuickTime date across midnight while preserving clock time");
+
+        var phase1Jpg = Path.Combine(root, "phase1.jpg");
+        File.Copy(Path.Combine(AppContext.BaseDirectory, "Fixtures", "sample.jpg"), phase1Jpg);
+        Check((await exif.WriteAsync(phase1Jpg, [
+            "-XMP-dc:Subject=travel, street, travel",
+            "-XMP-dc:Description=Line one\nLine two",
+            "-XMP-xmp:Rating=5",
+            "-XMP-xmp:Label=Green",
+            "-XMP-dc:Title=Keep Title",
+            "-EXIF:GPSLatitude#=51.5000000",
+            "-EXIF:GPSLatitudeRef=N",
+            "-EXIF:GPSLongitude#=0.1000000",
+            "-EXIF:GPSLongitudeRef=W"
+        ], preserveFileModifyDate: true, keepOriginalBackups: false)).Success, "write keywords, multiline description, rating, label, and GPS without backup");
+        Check(!File.Exists(phase1Jpg + "_original"), "keepOriginalBackups=false omits _original backup");
+        var readPhase1 = await exif.ReadAsync(phase1Jpg);
+        Check(readPhase1.GetValueOrDefault("XMP-dc:Subject") == "travel, street" &&
+            readPhase1.GetValueOrDefault("XMP-dc:Description") == "Line one\nLine two" &&
+            readPhase1.GetValueOrDefault("XMP-xmp:Rating") == "5" &&
+            readPhase1.GetValueOrDefault("XMP-xmp:Label") == "Green",
+            "keywords, multiline text, rating, and label round-trip cleanly");
+        var stripGps = new MetadataStripOptions(GpsAndLocation: true).Operations();
+        Check((await exif.WriteAsync(phase1Jpg, stripGps, preserveFileModifyDate: true, keepOriginalBackups: false)).Success,
+            "strip GPS-only metadata");
+        var afterStrip = await exif.ReadAsync(phase1Jpg);
+        Check(!afterStrip.ContainsKey("GPS:GPSLatitude") && afterStrip.GetValueOrDefault("XMP-dc:Title") == "Keep Title",
+            "GPS strip removes location while preserving descriptive tags");
     }
     else Console.WriteLine("SKIP ExifTool integration: pass the executable path to enable it.");
     Console.WriteLine($"{passed} checks passed.");

@@ -72,8 +72,16 @@ changes; do not stop at a technically functional layout.
   media until **Save Changes** is chosen.
 - Stage copied and imported XMP through the same draft pipeline. Export
   per-file sidecars as `filename.ext.xmp` and preserve existing sidecars.
-- ExifTool keeps backups. Surface per-file success, warnings and failure;
+- ExifTool keeps `_original` backups and preserves `FileModifyDate` (`-P`) by
+  default; both options are configurable in **Settings → Saving** (`-overwrite_original`
+  when backups are disabled). Surface per-file success, warnings and failure;
   retain failed pending drafts for review.
+- Keep the main window uncluttered: place advanced metadata operations in the
+  top-level **Metadata** menu (macOS), **More actions → Metadata** (Windows),
+  and file context menus, and expose tag-aware inspector controls (keyword token
+  chips with per-file delta merge, 5-star ratings, colour labels, multi-line text,
+  enum pickers, searchable **Add Tag…** picker, and **Tag Visibility Profiles**
+  inside the section-jump / filter menu).
 - Multi-selection is first-class: Command/Ctrl-click selects non-contiguous
   rows, Shift-click selects ranges and Command/Ctrl-A selects the active list.
   A unified editable field applies its new value to every selected file.
@@ -165,6 +173,12 @@ The timestamp and track matching logic lives in `TimeAndTrack` on each
 platform. On Windows the parsing and matching code is in the core project.
 The unified Dates & Times, Time Zone, and Daylight Saving staging logic lives
 in `macos/Sources/UnifiedDates.swift` and `windows/MetadataTransfer.Core/UnifiedDates.cs`.
+Phase 1 metadata tools (tag value/keyword normalization, searchable tag catalog,
+visibility profiles, filename date parsing, strip presets, batch text
+transforms and `_original` backup discovery) live in `macos/Sources/MetadataTools.swift`
+and `windows/MetadataTransfer.Core/MetadataTools.cs`, with UI in
+`macos/Sources/TagEditors.swift`, `macos/Sources/MetadataToolsUI.swift`, and
+`windows/MetadataTransfer.Windows/MetadataToolsDialogs.cs`.
 
 ### macOS
 
@@ -251,6 +265,38 @@ in `macos/Sources/UnifiedDates.swift` and `windows/MetadataTransfer.Core/Unified
 | macOS | `bash macos/build.command` | Verify `Assets.car`, bundled `Contents/Resources/exiftool/exiftool`, both slices with `lipo`, and strict code-sign verification. |
 | Windows x64 | `.\\windows\\Build.ps1 -Runtime win-x64` | Build verifies ExifTool, publishes self-contained app and runs core tests. |
 | Windows ARM64 | `.\\windows\\Build.ps1 -Runtime win-arm64` | Same core checks; confirm native visual/runtime behaviour on ARM hardware. |
+
+### Current state (2026-12-14)
+
+- Implemented Phase 1 of MetaImage/MetaVideo feature parity across macOS and
+  Windows while keeping the workspace chrome minimal:
+  - **Tag-aware Inspector controls:** keyword token chips (preserving unique
+    per-file keywords during multi-selection edits), 5-star ratings
+    (`XMP-xmp:Rating`), colour labels (`XMP-xmp:Label`), multi-line caption/
+    description editors (written via UTF-8 temp `-Tag<=` files), enum pickers
+    (`Orientation`, `WhiteBalance`, `MeteringMode`, `ExposureProgram`,
+    `ColorSpace`, `Flash`), a searchable **Add Tag…** catalog dialog replacing
+    inline raw fields, and **Tag Visibility Profiles** (`All Metadata`,
+    `Photography Essentials`, `Video & QuickTime`, `Editorial (IPTC & XMP)`,
+    `Minimal`, plus custom profiles saved from pinned tags) inside the
+    inspector filter/jump menu.
+  - **Menu-driven batch, privacy, date & colour tools:** top-level macOS
+    **Metadata** menu, Windows **More actions → Metadata** submenu, and file
+    context menus now expose **Strip Metadata…**, **Parse Dates from Filenames…**,
+    **Sync File Dates to Capture Date…**, **Batch Find & Replace…** (replace,
+    regex, append, prepend), **Colour & Thumbnail** (**Assign/Remove ICC Profile**,
+    **Extract/Remove Embedded Thumbnails**), and **Clean Up `_original` Backups…**.
+  - **Saving options & build tooling:** added **Settings → Saving** toggles for
+    `PreserveFileModifyDate` (`-P`) and `KeepOriginalBackups` (`-overwrite_original`),
+    normalized ExifTool JSON array readback as comma-separated text, and updated
+    `macos/build.command` to resolve Xcode `DEVELOPER_DIR` before `swiftc` and
+    clear FileProvider extended attributes before ad-hoc signing.
+- Verified locally on macOS: universal `arm64` + `x86_64` build (`Assets.car`,
+  ExifTool `13.64`, strict `codesign` pass), and 39 standalone Swift unit +
+  ExifTool round-trip checks (including keywords, multi-line descriptions,
+  ratings, labels, selective GPS stripping, and `-overwrite_original` vs
+  backup retention on JPEG and MP4). Windows compilation/tests and interactive
+  desktop GUI QA are pending CI / manual verification.
 
 ### Current state (2026-12-04)
 

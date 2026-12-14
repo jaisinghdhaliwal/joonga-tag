@@ -11,6 +11,7 @@ struct BatchReviewRow: Identifiable {
 private struct BatchReviewView: View {
     let rows: [BatchReviewRow]
     let detail: String
+    let confirmTitle: String
     let finish: (Set<URL>) -> Void
     @Environment(\.joongaAccent) private var accent
     @State private var query = ""
@@ -18,9 +19,10 @@ private struct BatchReviewView: View {
     @State private var included: Set<URL>
     @State private var selected: URL?
 
-    init(rows: [BatchReviewRow], detail: String, finish: @escaping (Set<URL>) -> Void) {
+    init(rows: [BatchReviewRow], detail: String, confirmTitle: String = "Stage Changes", finish: @escaping (Set<URL>) -> Void) {
         self.rows = rows
         self.detail = detail
+        self.confirmTitle = confirmTitle
         self.finish = finish
         let eligible = rows.filter(\.canStage).map(\.url)
         _included = State(initialValue: Set(eligible))
@@ -127,7 +129,7 @@ private struct BatchReviewView: View {
                 Spacer()
                 if ready > 0 {
                     Button("Cancel") { finish([]) }.keyboardShortcut(.cancelAction)
-                    Button("Stage Changes") { finish(included) }
+                    Button(confirmTitle) { finish(included) }
                         .buttonStyle(.borderedProminent).tint(accent.tint)
                         .keyboardShortcut(.defaultAction).disabled(included.isEmpty)
                 } else {
@@ -152,7 +154,8 @@ private final class BatchReviewWindowDelegate: NSObject, NSWindowDelegate {
 
 extension Library {
     func reviewBatch(_ title: String, rows: [BatchReviewRow],
-                     detail: String = "Review proposed changes. Save Changes writes the staged edits.") -> Set<URL> {
+                     detail: String = "Review proposed changes. Save Changes writes the staged edits.",
+                     confirmTitle: String = "Stage Changes") -> Set<URL> {
         let window = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 760, height: 480),
                              styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
         window.title = title
@@ -161,7 +164,7 @@ extension Library {
         let delegate = BatchReviewWindowDelegate()
         window.delegate = delegate
         var result = Set<URL>()
-        window.contentView = NSHostingView(rootView: BatchReviewView(rows: rows, detail: detail) {
+        window.contentView = NSHostingView(rootView: BatchReviewView(rows: rows, detail: detail, confirmTitle: confirmTitle) {
             result = $0
             NSApp.stopModal()
         }.modifier(MacAccentModifier()))

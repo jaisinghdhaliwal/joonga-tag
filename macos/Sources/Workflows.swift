@@ -74,7 +74,7 @@ extension Library {
 
     func writeMetadata(_ operations: [String], to urls: [URL], completion: @escaping () -> Void = {}) {
         guard !busy, !urls.isEmpty, !operations.isEmpty else { return }
-        let pattern = "^-[A-Za-z][A-Za-z0-9:#-]*(=|<|>)"
+        let pattern = "^-[A-Za-z][A-Za-z0-9:#_-]*(=|<|>)"
         guard operations.allSatisfy({ $0.range(of: pattern, options: .regularExpression) != nil && !$0.contains("\n") }) else {
             report = "Use one metadata assignment or tag-copy operation per line."
             return
@@ -146,31 +146,43 @@ struct MetadataValueEditor: View {
     private var pending: Bool { pendingValues.contains { $0 != nil } }
     private var mixedPending: Bool { pendingValues.count > 1 }
     var body: some View {
-        VStack(alignment: .trailing, spacing: 4) {
-            TextField(storedRow.mixed || mixedPending ? "Multiple values" : "Enter value…", text: Binding(
-                get: { mixedPending ? "" : (pendingValues.first ?? nil) ?? (storedRow.mixed || current == "—" ? "" : current) },
-                set: { value in
-                    let displayed = mixedPending ? "" : (pendingValues.first ?? nil) ?? (storedRow.mixed || current == "—" ? "" : current)
-                    if value != displayed { library.stage(tag, value: value) }
+        if TagValueSupport.isKeywordTag(tag) {
+            KeywordTokenEditor(library: library, row: storedRow, tag: tag)
+        } else if TagValueSupport.isRatingTag(tag) {
+            StarRatingEditor(library: library, row: storedRow, tag: tag)
+        } else if TagValueSupport.isLabelTag(tag) {
+            ColourLabelEditor(library: library, row: storedRow, tag: tag)
+        } else if TagValueSupport.isMultilineTag(tag) {
+            MultilineTagEditor(library: library, row: storedRow, tag: tag)
+        } else if let options = TagValueSupport.enumOptions(for: tag) {
+            EnumTagPicker(library: library, row: storedRow, tag: tag, options: options)
+        } else {
+            VStack(alignment: .trailing, spacing: 4) {
+                TextField(storedRow.mixed || mixedPending ? "Multiple values" : "Enter value…", text: Binding(
+                    get: { mixedPending ? "" : (pendingValues.first ?? nil) ?? (storedRow.mixed || current == "—" ? "" : current) },
+                    set: { value in
+                        let displayed = mixedPending ? "" : (pendingValues.first ?? nil) ?? (storedRow.mixed || current == "—" ? "" : current)
+                        if value != displayed { library.stage(tag, value: value) }
+                    }
+                ))
+                .textFieldStyle(.roundedBorder)
+                .multilineTextAlignment(.leading)
+                .font(.system(size: 11))
+                .foregroundStyle(.primary)
+                .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(
+                    pending ? accent.tint.opacity(0.65) : storedRow.mixed ? Color.orange.opacity(0.45) : .clear))
+                .disabled(library.busy || library.exif == nil || library.editingTargets.isEmpty)
+                .accessibilityLabel("Edit " + readable(row.name))
+                .help("Writes " + tag + " to the selected files when you choose Save Changes.")
+                if row.group == "Composite" {
+                    Text("Edits " + readable(tag.components(separatedBy: ":").last ?? tag))
+                        .font(.system(size: 9)).foregroundStyle(.secondary)
                 }
-            ))
-            .textFieldStyle(.roundedBorder)
-            .multilineTextAlignment(.leading)
-            .font(.system(size: 11))
-            .foregroundStyle(.primary)
-            .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(
-                pending ? accent.tint.opacity(0.65) : storedRow.mixed ? Color.orange.opacity(0.45) : .clear))
-            .disabled(library.busy || library.exif == nil || library.editingTargets.isEmpty)
-            .accessibilityLabel("Edit " + readable(row.name))
-            .help("Writes " + tag + " to the selected files when you choose Save Changes.")
-            if row.group == "Composite" {
-                Text("Edits " + readable(tag.components(separatedBy: ":").last ?? tag))
-                    .font(.system(size: 9)).foregroundStyle(.secondary)
-            }
-            if mixedPending {
-                MetadataStatusLabel(title: "Pending edits differ", symbol: "circle.lefthalf.filled").font(.system(size: 9))
-            } else if pending {
-                Text("Unsaved").font(.system(size: 9)).foregroundStyle(.secondary)
+                if mixedPending {
+                    MetadataStatusLabel(title: "Pending edits differ", symbol: "circle.lefthalf.filled").font(.system(size: 9))
+                } else if pending {
+                    Text("Unsaved").font(.system(size: 9)).foregroundStyle(.secondary)
+                }
             }
         }
     }
@@ -206,7 +218,7 @@ struct WorkflowView: View {
     private var validation: String? {
         for (index, line) in operations.components(separatedBy: .newlines).enumerated() {
             let value = line.trimmingCharacters(in: .whitespaces)
-            if !value.isEmpty && value.range(of: "^-[A-Za-z][A-Za-z0-9:#-]*(=|<|>)", options: .regularExpression) == nil {
+            if !value.isEmpty && value.range(of: "^-[A-Za-z][A-Za-z0-9:#_-]*(=|<|>)", options: .regularExpression) == nil {
                 return "Line \(index + 1): use -Tag=Value or -Destination<Source."
             }
         }

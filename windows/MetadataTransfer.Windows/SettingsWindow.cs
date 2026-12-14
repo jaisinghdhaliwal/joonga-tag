@@ -104,6 +104,29 @@ internal sealed class SettingsWindow : Window
         });
         AddSection("AI access", access, UI.Muted("Requires uv. Assistants can inspect loaded files, switch workspaces and stage edits for review."), config);
 
+        var preserveDate = new CheckBox
+        {
+            Content = "Preserve file modification dates",
+            IsChecked = settings.PreserveFileModifyDate,
+            Margin = new Thickness(0, 8, 0, 4)
+        };
+        preserveDate.Checked += (_, _) => { settings.PreserveFileModifyDate = true; save(); };
+        preserveDate.Unchecked += (_, _) => { settings.PreserveFileModifyDate = false; save(); };
+        var keepBackups = new CheckBox
+        {
+            Content = "Keep _original backup files",
+            IsChecked = settings.KeepOriginalBackups,
+            Margin = new Thickness(0, 4, 0, 4)
+        };
+        var backupHint = UI.Muted("");
+        void UpdateBackupHint() => backupHint.Text = settings.KeepOriginalBackups
+            ? "ExifTool saves a copy ending in _original beside modified files."
+            : "Writes update files directly in place without creating _original backups.";
+        keepBackups.Checked += (_, _) => { settings.KeepOriginalBackups = true; UpdateBackupHint(); save(); };
+        keepBackups.Unchecked += (_, _) => { settings.KeepOriginalBackups = false; UpdateBackupHint(); save(); };
+        UpdateBackupHint();
+        AddSection("Saving", preserveDate, keepBackups, backupHint);
+
         var exifPath = UI.Input("Full path to ExifTool executable");
         var toolStatus = UI.Muted("");
         var chooseTool = UI.Button("Choose…", () => {});

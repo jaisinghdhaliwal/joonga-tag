@@ -15,10 +15,16 @@ public sealed record FavouriteLocation(string Name, double Latitude, double Long
 
 public static partial class WorkflowRules
 {
-    [GeneratedRegex(@"^-[A-Za-z][A-Za-z0-9:#-]*(=|<|>)")]
+    [GeneratedRegex(@"^-[A-Za-z][A-Za-z0-9:#_-]*(=|<|>)")]
     private static partial Regex Assignment();
+    [GeneratedRegex(@"^-[A-Za-z][A-Za-z0-9:#_-]*=")]
+    private static partial Regex DirectAssignment();
     public static string[] Parse(string text) => text.Replace("\r", "").Split('\n').Select(x => x.Trim()).Where(x => x.Length > 0).ToArray();
     public static bool Valid(string operation) => Assignment().IsMatch(operation) && !operation.Contains('\n') && !operation.Contains('\r') && !operation.Contains('\0');
+    public static bool ValidWriteOperation(string operation) =>
+        !operation.Contains('\0') &&
+        ((!operation.Contains('\n') && !operation.Contains('\r') && Assignment().IsMatch(operation)) ||
+         DirectAssignment().IsMatch(operation));
     public static void Validate(Workflow w)
     {
         if (string.IsNullOrWhiteSpace(w.Name) || w.Operations is null || w.Operations.Length == 0 || w.Operations.Any(x => !Valid(x)))
@@ -88,6 +94,10 @@ public sealed class Settings
     public double MediaPaneWidth { get; set; } = 0;
     public Dictionary<string, List<string>> MediaColumns { get; set; } = [];
     public List<string> PinnedMetadataTags { get; set; } = [];
+    public string ActiveTagProfile { get; set; } = TagProfile.AllId;
+    public List<TagProfile> TagProfiles { get; set; } = [];
+    public bool PreserveFileModifyDate { get; set; } = true;
+    public bool KeepOriginalBackups { get; set; } = true;
     public double Width { get; set; } = 1360;
     public double Height { get; set; } = 860;
     public const string ProductFolder = "Joonga Tag";

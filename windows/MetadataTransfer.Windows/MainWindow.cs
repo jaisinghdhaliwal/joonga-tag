@@ -78,7 +78,42 @@ public sealed partial class MainWindow : Window
         }
         exports.DefaultRequested+=()=>{if(exports.Folder is null){status.Text="Choose a single exports folder first.";return;}settings.DefaultExports=exports.Folder;SaveSettings();status.Text="Default exports folder saved.";};
         exports.ClearDefaultRequested+=()=>{settings.DefaultExports=null;SaveSettings();status.Text="Default exports folder cleared.";};
-        inspector.HideRequested=ToggleInspector;inspector.Stage=Stage;inspector.DraftValue=DraftValue;inspector.SaveRequested=SaveEdits;inspector.RevertRequested=()=>{foreach(var p in SelectedPaths)DropDrafts(p);inspector.RefreshFields();UpdatePending();};
+        inspector.HideRequested=ToggleInspector;inspector.Stage=Stage;inspector.StageKeywordDelta=StageKeywordDelta;
+        inspector.AddTagRequested=OpenAddTagDialog;
+        inspector.InspectedTagsFor=path=>inspectedDocuments.GetValueOrDefault(path);
+        inspector.DraftMapFor=path=>drafts.GetValueOrDefault(path);
+        inspector.ActiveProfileId=settings.ActiveTagProfile;
+        inspector.CustomProfiles=settings.TagProfiles;
+        inspector.ProfileSelected=id=>{settings.ActiveTagProfile=id;SaveSettings();};
+        inspector.SaveProfileRequested=tags=>
+        {
+            var dialog=UI.Window("Save tag profile",380,200,this);
+            dialog.SizeToContent=SizeToContent.Height;dialog.ResizeMode=ResizeMode.NoResize;dialog.ShowInTaskbar=false;
+            var box=UI.Input("Profile name");
+            var content=new StackPanel{Margin=new Thickness(20)};
+            content.Children.Add(UI.Text("Save tag profile",16,true));
+            content.Children.Add(UI.Muted($"Create a profile containing your {tags.Length} pinned tags."));
+            box.Margin=new Thickness(0,10,0,14);content.Children.Add(box);
+            var saveBtn=UI.Button("Save",()=>{
+                var name=box.Text.Trim();if(name.Length==0)return;
+                var profile=new TagProfile("custom-"+Guid.NewGuid().ToString("N"),name,tags,false);
+                settings.TagProfiles.Add(profile);settings.ActiveTagProfile=profile.Id;
+                inspector.ActiveProfileId=profile.Id;inspector.CustomProfiles=settings.TagProfiles;
+                SaveSettings();inspector.RefreshFields();dialog.DialogResult=true;
+            });
+            saveBtn.IsDefault=true;saveBtn.SetResourceReference(StyleProperty,"JoongaAccentButtonStyle");
+            var cancelBtn=UI.Button("Cancel",()=>dialog.DialogResult=false);cancelBtn.IsCancel=true;
+            var row=UI.Horizontal(cancelBtn,saveBtn);row.HorizontalAlignment=HorizontalAlignment.Right;content.Children.Add(row);
+            dialog.Content=content;dialog.ShowDialog();
+        };
+        inspector.DeleteProfileRequested=id=>
+        {
+            settings.TagProfiles.RemoveAll(p=>p.Id==id);
+            if(settings.ActiveTagProfile==id)settings.ActiveTagProfile=TagProfile.AllId;
+            inspector.ActiveProfileId=settings.ActiveTagProfile;inspector.CustomProfiles=settings.TagProfiles;
+            SaveSettings();inspector.RefreshFields();
+        };
+        inspector.DraftValue=DraftValue;inspector.SaveRequested=SaveEdits;inspector.RevertRequested=()=>{foreach(var p in SelectedPaths)DropDrafts(p);inspector.RefreshFields();UpdatePending();};
         inspector.GetUnifiedDateSummary = () => GetUnifiedDateSummary(SelectedPaths);
         inspector.StageUnifiedDate = StageUnifiedDate;
         inspector.StageUnifiedTimeZone = StageUnifiedTimeZone;
@@ -206,6 +241,11 @@ public sealed partial class MainWindow : Window
         AddAction(menu, "Quick preview", Preview, SelectedPaths.Length > 0, "Space");
         AddAction(menu, "Previous file", () => Navigate(-1), !busy && (mode!=WorkspaceMode.Transfer?mediaItems.Count>0:NavigationTarget(-1) is not null), "Ctrl+Alt+[");
         AddAction(menu, "Next file", () => Navigate(1), !busy && (mode!=WorkspaceMode.Transfer?mediaItems.Count>0:NavigationTarget(1) is not null), "Ctrl+Alt+]");
+        menu.Items.Add(new Separator());
+        var metaSubmenu = MetadataMenu(() => SelectedPaths);
+        metaSubmenu.IsEnabled = !busy && exif is not null && SelectedPaths.Length > 0;
+        menu.Items.Add(metaSubmenu);
+        AddAction(menu, "Clean up _original backups…", CleanUpOriginalBackups, !busy);
         menu.Items.Add(new Separator());
         AddAction(menu, "Save metadata changes", SaveEdits,
             !busy && exif is not null && PendingPaths.Length>0, "Ctrl+S");
@@ -543,8 +583,8 @@ public sealed partial class MainWindow : Window
         {
             var change=changes[path];
             var result=change.Location is { } point
-                ? await tool.WriteLocationAsync(path,point.Latitude,point.Longitude,change.Operations)
-                : await tool.WriteAsync(path,change.Operations);
+                ? await tool.WriteLocationAsync(path,point.Latitude,point.Longitude,change.Operations,settings.PreserveFileModifyDate,settings.KeepOriginalBackups)
+                : await tool.WriteAsync(path,change.Operations,settings.PreserveFileModifyDate,settings.KeepOriginalBackups);
             if(result.Success)
             {
                 DropDrafts(path);
@@ -559,7 +599,7 @@ public sealed partial class MainWindow : Window
     {
         if(mode!=WorkspaceMode.Transfer||busy||exif is null)return;var pairs=matches.Where(m=>m.Matched).ToArray();if(pairs.Length==0)return;
         if(UI.Dialog(this,$"Copy writable metadata to {pairs.Length} exports?\n\nExifTool saves backups beside the modified files. Media streams are not re-encoded.","Copy metadata",MessageBoxButton.OKCancel,MessageBoxImage.Question)!=MessageBoxResult.OK)return;
-        var lookup=pairs.ToDictionary(m=>m.Export!);await Batch(lookup.Keys.ToArray(),p=>exif.CopyAsync(lookup[p]),"Copying metadata");
+        var lookup=pairs.ToDictionary(m=>m.Export!);await Batch(lookup.Keys.ToArray(),p=>exif.CopyAsync(lookup[p],settings.PreserveFileModifyDate,settings.KeepOriginalBackups),"Copying metadata");
     }
     private async Task Batch(string[] paths,Func<string,Task<OperationResult>> action,string title)
     {

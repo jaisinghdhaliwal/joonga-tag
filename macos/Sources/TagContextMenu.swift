@@ -24,9 +24,10 @@ struct TagContextMenu: View {
         if let tag = writableTag {
             Button("Stage Clipboard Value") {
                 if let text = NSPasteboard.general.string(forType: .string),
-                   !text.isEmpty, text.rangeOfCharacter(from: .newlines) == nil, !text.contains("\0") {
+                   !text.isEmpty, !text.contains("\0"),
+                   (TagValueSupport.isMultilineTag(tag) || text.rangeOfCharacter(from: .newlines) == nil) {
                     library.stageTagValue(tag, value: text)
-                } else { library.message = "Copy a single-line value first." }
+                } else { library.message = "Copy a valid value first." }
             }.disabled(library.busy || library.exif == nil)
             if library.mode == .transfer, let match = library.selected, match.original != nil, !row.mixed {
                 let reference = library.editOriginal ? row.exported : row.original
@@ -52,8 +53,9 @@ struct TagContextMenu: View {
 extension Library {
     func stageTagValue(_ tag: String, value: String) {
         guard !busy, exif != nil,
-              tag.range(of: #"\A[A-Za-z][A-Za-z0-9:#-]*\z"#, options: .regularExpression) != nil,
-              !value.isEmpty, value.rangeOfCharacter(from: .newlines) == nil, !value.contains("\0") else { return }
+              tag.range(of: #"\A[A-Za-z][A-Za-z0-9:#_-]*\z"#, options: .regularExpression) != nil,
+              !value.isEmpty, !value.contains("\0"),
+              (TagValueSupport.isMultilineTag(tag) || value.rangeOfCharacter(from: .newlines) == nil) else { return }
         let targets = editing ? editingTargets : selectedTargets
         for url in targets { drafts[url.path, default: [:]][tag] = value }
         message = "Staged \(tag) for \(targets.count) files."

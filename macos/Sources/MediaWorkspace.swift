@@ -59,11 +59,11 @@ struct MediaItem: Identifiable {
         func lookup(_ names: String...) -> String {
             for name in names {
                 if let val = tags[name] {
-                    let text = String(describing: val)
+                    let text = TagValueSupport.formatExifValue(val)
                     if !text.isEmpty && !text.hasPrefix("0000:00:00") { return text }
                 }
                 if let val = suffixMap[name] {
-                    let text = String(describing: val)
+                    let text = TagValueSupport.formatExifValue(val)
                     if !text.isEmpty && !text.hasPrefix("0000:00:00") { return text }
                 }
             }
@@ -91,9 +91,9 @@ struct MediaItem: Identifiable {
 
     func value(_ names: String...) -> String {
         for name in names {
-            if let value = tags[name] { return String(describing: value) }
+            if let value = tags[name] { return TagValueSupport.formatExifValue(value) }
             if let key = tags.keys.sorted().first(where: { $0.hasSuffix(":" + name) }), let value = tags[key] {
-                return String(describing: value)
+                return TagValueSupport.formatExifValue(value)
             }
         }
         return ""

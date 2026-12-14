@@ -119,10 +119,22 @@ struct FileContextMenu: View {
         }.disabled(targets.isEmpty)
         Menu("Metadata") {
             Button("Adjust Timestamps…") { library.adjustTimestamps(for: targets) }
+            Button("Parse Dates from Filenames…") { library.showFilenameDateParser(for: targets) }
+            Button("Sync File Dates to Capture Date…") { library.syncFileDatesToCaptureDate(for: targets) }
             Button("Match GPX Track…") { library.matchGPX(for: targets) }
+            Divider()
+            Button("Batch Find & Replace…") { library.showBatchFindReplace(for: targets) }
+            Button("Strip Metadata…") { library.showStripMetadata(for: targets) }
             if !library.artworkTargets(targets).isEmpty {
                 Button("Set Cover Artwork…") { library.stageCoverArtwork(for: targets) }
                 Button("Remove Cover Artwork") { library.removeCoverArtwork(for: targets) }
+            }
+            Menu("Colour & Thumbnail") {
+                Button("Assign ICC Profile…") { library.assignICCProfile(for: targets) }
+                Button("Remove ICC Profile") { library.removeICCProfile(for: targets) }
+                Divider()
+                Button("Extract Embedded Thumbnails…") { library.extractEmbeddedThumbnails(for: targets) }
+                Button("Remove Embedded Thumbnail") { library.removeEmbeddedThumbnails(for: targets) }
             }
             Divider()
             if !library.presets.isEmpty {

@@ -68,7 +68,7 @@ public sealed class ExifService
         var (code, output, error) = await RunWithUtf8ArgsAsync(["-j","-G1","-s",Path.GetFullPath(path)],cancel);
         if (code != 0) throw new IOException(Path.GetFileName(path) + ": " + output + error);
         using var doc = JsonDocument.Parse(output);
-        return doc.RootElement[0].EnumerateObject().ToDictionary(p=>p.Name,p=>p.Value.ValueKind == JsonValueKind.String ? p.Value.GetString() ?? "" : p.Value.ToString());
+        return doc.RootElement[0].EnumerateObject().ToDictionary(p => p.Name, p => TagValueSupport.FormatExifValue(p.Value));
     }
 
     public async Task<Dictionary<string,string>> ReadScalarXmpAsync(string path, CancellationToken cancel)
@@ -125,7 +125,7 @@ public sealed class ExifService
             {
                 if (!item.TryGetProperty("SourceFile", out var source) || source.GetString() is not string file ||
                     item.TryGetProperty("ExifTool:Error", out _) || item.TryGetProperty("Error", out _)) continue;
-                result[Path.GetFullPath(file)] = item.EnumerateObject().ToDictionary(p => p.Name, p => p.Value.ToString());
+                result[Path.GetFullPath(file)] = item.EnumerateObject().ToDictionary(p => p.Name, p => TagValueSupport.FormatExifValue(p.Value));
             }
         }
         return result;
@@ -162,7 +162,7 @@ public sealed class ExifService
             return new(path,latitude,longitude);
         return null;
     }
-    public async Task<OperationResult> WriteLocationAsync(string path, double latitude, double longitude, IEnumerable<string>? alongside = null)
+    public async Task<OperationResult> WriteLocationAsync(string path, double latitude, double longitude, IEnumerable<string>? alongside = null, bool preserveFileModifyDate = true, bool keepOriginalBackups = true)
     {
         if (!(latitude is >= -90 and <= 90 && longitude is >= -180 and <= 180))
             throw new ArgumentOutOfRangeException(nameof(latitude), "Coordinates are outside the valid geographic range.");
@@ -177,7 +177,7 @@ public sealed class ExifService
                 $"-EXIF:GPSLongitudeRef={(longitude < 0 ? "W" : "E")}"
             ];
 
-        var result = await WriteAsync(path, alongside is null ? operations : alongside.Concat(operations));
+        var result = await WriteAsync(path, alongside is null ? operations : alongside.Concat(operations), preserveFileModifyDate, keepOriginalBackups);
         if (!result.Success) return result;
         var point = await LocationAsync(path);
         var verified = point is not null &&
@@ -188,45 +188,90 @@ public sealed class ExifService
             Output = result.Output + (verified ? "\nGPS coordinates verified." : "\nCould not verify the GPS coordinates after writing.")
         };
     }
-    public async Task<OperationResult> WriteAsync(string path, IEnumerable<string> operations)
+    public async Task<OperationResult> WriteAsync(string path, IEnumerable<string> operations, bool preserveFileModifyDate = true, bool keepOriginalBackups = true)
     {
-        var args = operations.ToList();
-        if(args.Count == 0 || args.Any(x=>!WorkflowRules.Valid(x))) throw new InvalidDataException("Only metadata assignments and tag-copy operations are allowed.");
-        var expected = new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
-        foreach(var op in args)
+        var rawArgs = operations.ToList();
+        if (rawArgs.Count == 0 || rawArgs.Any(x => !WorkflowRules.ValidWriteOperation(x)))
+            throw new InvalidDataException("Only metadata assignments and tag-copy operations are allowed.");
+
+        var args = TagValueSupport.ExpandWriteOperations(rawArgs).ToList();
+        var tempFiles = new List<string>();
+        try
         {
-            var index = op.IndexOf('='); if(index < 0) continue;
-            var tag = op[1..index]; if(tag.Split(':').Last().ToLowerInvariant() is "make" or "model") expected[tag] = op[(index+1)..];
-        }
-        if(expected.Count > 0)
-        {
-            var existing = await ReadAsync(path);
-            foreach(var (tag,value) in expected.Where(x=>!x.Key.Contains(':')))
+            for (var i = 0; i < args.Count; i++)
             {
-                if(new[]{".mp4",".mov",".m4v",".3gp",".3g2",".qt"}.Contains(Path.GetExtension(path).ToLowerInvariant())) args.Add($"-Keys:{tag}={value}");
-                foreach(var key in existing.Keys.Where(k=> k.Contains(':') && k.Split(':').Last().Equals(tag,StringComparison.OrdinalIgnoreCase) && new[]{"IFD0","XMP-tiff","Keys","UserData","ItemList"}.Contains(k.Split(':')[0]))) args.Add($"-{key}={value}");
+                var op = args[i];
+                if (!op.StartsWith('-') || op.Contains('<') || op.Contains('>')) continue;
+                var eq = op.IndexOf('=');
+                if (eq <= 1) continue;
+                var value = op[(eq + 1)..];
+                if (value.Contains('\n') || value.Contains('\r'))
+                {
+                    var tag = op[1..eq];
+                    var temp = Path.GetTempFileName();
+                    await File.WriteAllTextAsync(temp, value, Utf8NoBom);
+                    tempFiles.Add(temp);
+                    args[i] = $"-{tag}<={temp}";
+                }
+            }
+
+            var expected = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var op in args)
+            {
+                var index = op.IndexOf('='); if (index < 0) continue;
+                var prefix = op[..index];
+                if (prefix.EndsWith('<') || prefix.EndsWith('>')) continue;
+                var tag = prefix[1..];
+                if (tag.Split(':').Last().ToLowerInvariant() is "make" or "model") expected[tag] = op[(index + 1)..];
+            }
+            if (expected.Count > 0)
+            {
+                var existing = await ReadAsync(path);
+                foreach (var (tag, value) in expected.Where(x => !x.Key.Contains(':')))
+                {
+                    if (new[] { ".mp4", ".mov", ".m4v", ".3gp", ".3g2", ".qt" }.Contains(Path.GetExtension(path).ToLowerInvariant()))
+                        args.Add($"-Keys:{tag}={value}");
+                    foreach (var key in existing.Keys.Where(k => k.Contains(':') && k.Split(':').Last().Equals(tag, StringComparison.OrdinalIgnoreCase) && new[] { "IFD0", "XMP-tiff", "Keys", "UserData", "ItemList" }.Contains(k.Split(':')[0])))
+                        args.Add($"-{key}={value}");
+                }
+            }
+
+            var flags = new List<string>();
+            if (preserveFileModifyDate) flags.Add("-P");
+            if (!keepOriginalBackups) flags.Add("-overwrite_original");
+
+            var (code, stdout, stderr) = await RunWithUtf8ArgsAsync(flags.Concat(args).Append(Path.GetFullPath(path)));
+            var output = stdout + (stderr.Length > 0 ? "\n" + stderr : "");
+            var success = code == 0 && !output.Contains("Warning:") && !output.Contains("Error:");
+            if (success && expected.Count > 0)
+            {
+                var readback = await ReadAsync(path);
+                foreach (var (tag, value) in expected)
+                {
+                    var actual = readback.Where(x => tag.Contains(':') ? x.Key.Equals(tag, StringComparison.OrdinalIgnoreCase) : x.Key.Split(':').Last().Equals(tag, StringComparison.OrdinalIgnoreCase)).Select(x => x.Value).ToArray();
+                    var correct = value.Length == 0 ? actual.Length == 0 : actual.Length > 0 && actual.All(v => v == value);
+                    success &= correct; output += $"\n{tag}: {(correct ? "verified" : "VERIFICATION FAILED")}";
+                }
+            }
+            return new(path, success, output);
+        }
+        finally
+        {
+            foreach (var temp in tempFiles)
+            {
+                try { File.Delete(temp); } catch (IOException) { }
             }
         }
-        var (code, stdout, stderr) = await RunWithUtf8ArgsAsync(new[]{"-P"}.Concat(args).Append(Path.GetFullPath(path)));
-        var output = stdout + (stderr.Length > 0 ? "\n" + stderr : "");
-        var success = code == 0 && !output.Contains("Warning:") && !output.Contains("Error:");
-        if(success && expected.Count > 0)
-        {
-            var readback = await ReadAsync(path);
-            foreach(var (tag,value) in expected)
-            {
-                var actual = readback.Where(x=>tag.Contains(':') ? x.Key.Equals(tag,StringComparison.OrdinalIgnoreCase) : x.Key.Split(':').Last().Equals(tag,StringComparison.OrdinalIgnoreCase)).Select(x=>x.Value).ToArray();
-                var correct = value.Length == 0 ? actual.Length == 0 : actual.Length > 0 && actual.All(v=>v == value);
-                success &= correct; output += $"\n{tag}: {(correct ? "verified" : "VERIFICATION FAILED")}";
-            }
-        }
-        return new(path, success, output);
     }
-    public async Task<OperationResult> CopyAsync(Match pair)
+    public async Task<OperationResult> CopyAsync(Match pair, bool preserveFileModifyDate = true, bool keepOriginalBackups = true)
     {
-        if(!pair.Matched || string.Equals(Matching.CanonicalPath(pair.Original!),Matching.CanonicalPath(pair.Export!),StringComparison.OrdinalIgnoreCase)) throw new InvalidOperationException("This pair cannot be copied safely.");
-        var (code, stdout, stderr) = await RunWithUtf8ArgsAsync(["-P","-TagsFromFile",Path.GetFullPath(pair.Original!),"-all:all",Path.GetFullPath(pair.Export!)]);
+        if (!pair.Matched || string.Equals(Matching.CanonicalPath(pair.Original!), Matching.CanonicalPath(pair.Export!), StringComparison.OrdinalIgnoreCase)) throw new InvalidOperationException("This pair cannot be copied safely.");
+        var flags = new List<string>();
+        if (preserveFileModifyDate) flags.Add("-P");
+        if (!keepOriginalBackups) flags.Add("-overwrite_original");
+        flags.AddRange(["-TagsFromFile", Path.GetFullPath(pair.Original!), "-all:all", Path.GetFullPath(pair.Export!)]);
+        var (code, stdout, stderr) = await RunWithUtf8ArgsAsync(flags);
         var output = stdout + (stderr.Length > 0 ? "\n" + stderr : "");
-        return new(pair.Export!,code == 0 && !output.Contains("Warning:") && !output.Contains("Error:"),output);
+        return new(pair.Export!, code == 0 && !output.Contains("Warning:") && !output.Contains("Error:"), output);
     }
 }

@@ -44,8 +44,15 @@ final class Library: ObservableObject {
  @Published var dateResetVersion = 0
  @Published var editOriginal = false
  @Published var editing = true
- @Published var newTag = ""
- @Published var newValue = ""
+ @Published var preserveFileModifyDate = JoongaTagStorage.bool(forKey: "PreserveFileModifyDate", default: true)
+ @Published var keepOriginalBackups = JoongaTagStorage.bool(forKey: "KeepOriginalBackups", default: true)
+ @Published var activeTagProfileID = JoongaTagStorage.string(forKey: "ActiveTagProfile") ?? TagProfile.allID
+ @Published var customTagProfiles: [TagProfile] = {
+  guard let raw = JoongaTagStorage.object(forKey: "TagProfiles"),
+        let data = try? JSONSerialization.data(withJSONObject: raw),
+        let decoded = try? JSONDecoder().decode([TagProfile].self, from: data) else { return [] }
+  return decoded
+ }()
  @Published var defaultExports: URL?
  let workflowFile: URL
  @Published var requestNewWorkflow = false
@@ -340,7 +347,7 @@ final class Library: ObservableObject {
     loadedDocs = docs
     let otherRows=Set(a.keys).union(b.keys).filter { cameraTagName($0) == nil && !$0.hasPrefix("System:") && !$0.hasPrefix("ExifTool:") && $0 != "SourceFile" }.sorted().map { key in
      let parts=key.split(separator:":").map(String.init)
-     return MetadataRow(id:key,name:parts.last ?? key,group:parts.first ?? "",original:a[key].map{String(describing:$0)} ?? "—",exported:b[key].map{String(describing:$0)} ?? "—")
+     return MetadataRow(id:key,name:parts.last ?? key,group:parts.first ?? "",original:a[key].map{TagValueSupport.formatExifValue($0)} ?? "—",exported:b[key].map{TagValueSupport.formatExifValue($0)} ?? "—")
     }
     rows = (otherRows + comparedCameraRows(original:a, exported:b)).sorted { $0.id < $1.id }
    }
@@ -372,11 +379,16 @@ final class Library: ObservableObject {
  func transfer() {
   let pairs=files.filter{$0.original != nil}; guard mode == .transfer, !busy, !pairs.isEmpty else{return}
   let alert=NSAlert(); alert.messageText="Copy metadata to \(pairs.count) exports?"; alert.informativeText="A backup will be saved beside each modified export. ExifTool copies writable metadata; support depends on the destination format."; alert.addButton(withTitle:"Copy Metadata"); alert.addButton(withTitle:"Cancel"); guard alert.runModal() == .alertFirstButtonReturn else{return}
+  let preserveDate = preserveFileModifyDate
+  let keepBackups = keepOriginalBackups
   busy=true; message="Copying metadata…"
   DispatchQueue.global(qos:.userInitiated).async {
+   var flags = [String]()
+   if preserveDate { flags.append("-P") }
+   if !keepBackups { flags.append("-overwrite_original") }
    var log="", failed=0
    for (index,pair) in pairs.enumerated() {
-    let (code,out)=self.run(["-P","-TagsFromFile",pair.original!.path,"-all:all",pair.exported.path]); if code != 0 {failed += 1}; log += "\(pair.exported.path)\n\(out)\n"
+    let (code,out)=self.run(flags + ["-TagsFromFile",pair.original!.path,"-all:all",pair.exported.path]); if code != 0 {failed += 1}; log += "\(pair.exported.path)\n\(out)\n"
     DispatchQueue.main.async { self.message="Copying metadata · \(index+1) of \(pairs.count)" }
    }
    let result=log, failures=failed
@@ -609,15 +621,20 @@ struct Inspector: View {
  @State private var metadataSearch = ""
  @State private var expanded:Set<String>=["Pinned Tags","Information","Camera & Lens","Capture Settings","Dates & Times","Location","Video","Audio","Colour"]
  @State private var showAdvancedDates = false
+ @State private var showAddTag = false
  @State private var pinnedTags = Set(JoongaTagStorage.stringArray(forKey: "PinnedMetadataTags") ?? [])
  var searchQuery: String { metadataSearch.trimmingCharacters(in: .whitespacesAndNewlines) }
  var multiSelection: Bool { library.selectedTargets.count > 1 }
  var canCompare: Bool { library.mode == .transfer && (multiSelection || library.selected?.status == "Matched") }
  var differencesOnly: Bool { canCompare && library.changesOnly && !library.editing }
  var rows:[MetadataRow] {
-  (library.editing ? metadataEditingRows(library.metadata) : library.metadata).filter { row in
-   (!differencesOnly || row.changed) && (searchQuery.isEmpty ||
-    "\(category(row)) \(readable(row.name)) \(row.id) \(row.original) \(row.exported)".localizedCaseInsensitiveContains(searchQuery))
+  let profile = library.activeTagProfile
+  return (library.editing ? metadataEditingRows(library.metadata) : library.metadata).filter { row in
+   guard !differencesOnly || row.changed else { return false }
+   if !searchQuery.isEmpty {
+    return "\(category(row)) \(readable(row.name)) \(row.id) \(row.original) \(row.exported)".localizedCaseInsensitiveContains(searchQuery)
+   }
+   return profile.allows(tag: row.id, name: row.name, category: category(row), pinned: pinnedTags)
   }
  }
  var previewURL:URL? { if library.mode != .transfer { return library.selectedTargets.first }; return library.activeOriginals ? library.selected?.original : library.selected?.exported }
@@ -661,12 +678,41 @@ struct Inspector: View {
          if !metadataSearch.isEmpty { Button { metadataSearch="" } label:{Image(systemName:"xmark.circle.fill")}.buttonStyle(.plain).foregroundStyle(.secondary).help("Clear search") }
         }.font(.system(size:11)).padding(7).background(.thinMaterial,in:RoundedRectangle(cornerRadius:7,style:.continuous))
          .overlay(RoundedRectangle(cornerRadius:7,style:.continuous).strokeBorder(Color.primary.opacity(0.08)))
-        if !groupedRows.isEmpty {
          Menu {
-          ForEach(categories.filter { groupedRows[$0] != nil }, id: \.self) { section in
-           Button(section) {
-            expanded.insert(section)
-            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) { scroll.scrollTo(section, anchor: .top) }
+          Menu("Tag Profile · \(library.activeTagProfile.name)") {
+           ForEach(library.allTagProfiles) { profile in
+            Button {
+             library.selectTagProfile(profile.id)
+            } label: {
+             if profile.id == library.activeTagProfileID {
+              Label(profile.name, systemImage: "checkmark")
+             } else {
+              Text(profile.name)
+             }
+            }
+           }
+           Divider()
+           Button("Save Pinned Tags as Profile…") {
+            library.saveCustomTagProfile(from: pinnedTags)
+           }
+           .disabled(pinnedTags.isEmpty)
+           if !library.customTagProfiles.isEmpty {
+            Menu("Delete Custom Profile") {
+             ForEach(library.customTagProfiles) { profile in
+              Button(profile.name, role: .destructive) {
+               library.deleteCustomTagProfile(profile.id)
+              }
+             }
+            }
+           }
+          }
+          if !groupedRows.isEmpty {
+           Divider()
+           ForEach(categories.filter { groupedRows[$0] != nil }, id: \.self) { section in
+            Button(section) {
+             expanded.insert(section)
+             withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) { scroll.scrollTo(section, anchor: .top) }
+            }
            }
           }
          } label: {
@@ -677,9 +723,8 @@ struct Inspector: View {
          .menuStyle(.borderlessButton)
          .menuIndicator(.hidden)
          .fixedSize()
-         .tint(.secondary)
-         .help("Jump to Section")
-        }
+         .tint(library.activeTagProfileID == TagProfile.allID ? .secondary : accent.tint)
+         .help("Tag Profiles & Jump to Section")
        }
        if library.mode == .transfer { Toggle("Edit metadata", isOn: $library.editing).toggleStyle(.switch).tint(accent.tint).controlSize(.small).disabled(library.busy || library.exif == nil) }
        if library.editing {
@@ -707,12 +752,10 @@ struct Inspector: View {
          }
           .disabled(!library.editingTargets.contains { library.pendingPaths.contains($0.path) || library.dateDSTPreferences[$0.path] != nil || library.pendingZoneOverrides[$0.path] != nil } || library.busy)
          Spacer()
+         Button("Add Tag…") { showAddTag = true }
+          .disabled(library.busy || library.reading || library.exif == nil || library.editingTargets.isEmpty)
         }
-        HStack {
-         TextField("Tag, e.g. EXIF:Artist", text: $library.newTag)
-         TextField("Value", text: $library.newValue)
-         Button { library.stage(library.newTag, value: library.newValue); library.newTag=""; library.newValue="" } label: { Image(systemName:"plus.circle") }.disabled(library.newTag.isEmpty)
-        }.textFieldStyle(.roundedBorder).disabled(library.busy || library.reading)
+        .sheet(isPresented: $showAddTag) { AddTagSheet(library: library) }
        }
       }.padding(.bottom, 12)
       if library.reading { ProgressView().frame(maxWidth:.infinity).padding() }
@@ -1081,6 +1124,37 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSToolbarDel
   edit.addItem(.separator())
   command(edit, "Copy Location", #selector(copyLocation), key: "c").keyEquivalentModifierMask = [.command, .shift]
   command(edit, "Paste Location", #selector(pasteLocation), key: "v").keyEquivalentModifierMask = [.command, .shift]
+
+  let metadataMenu = addMenu("Metadata")
+  command(metadataMenu, "Adjust Timestamps…", #selector(adjustTimestampsMenu))
+  command(metadataMenu, "Parse Dates from Filenames…", #selector(parseFilenameDatesMenu))
+  command(metadataMenu, "Sync File Dates to Capture Date…", #selector(syncFileDatesMenu))
+  command(metadataMenu, "Match GPX Track…", #selector(matchGPXMenu))
+  metadataMenu.addItem(.separator())
+  command(metadataMenu, "Batch Find & Replace…", #selector(batchFindReplaceMenu))
+  command(metadataMenu, "Strip Metadata…", #selector(stripMetadataMenu))
+  metadataMenu.addItem(.separator())
+  command(metadataMenu, "Set Cover Artwork…", #selector(setCoverArtworkMenu))
+  command(metadataMenu, "Remove Cover Artwork", #selector(removeCoverArtworkMenu))
+  let colourItem = metadataMenu.addItem(withTitle: "Colour & Thumbnail", action: nil, keyEquivalent: "")
+  let colourSubmenu = NSMenu(title: "Colour & Thumbnail")
+  colourItem.submenu = colourSubmenu
+  command(colourSubmenu, "Assign ICC Profile…", #selector(assignICCMenu))
+  command(colourSubmenu, "Remove ICC Profile", #selector(removeICCMenu))
+  colourSubmenu.addItem(.separator())
+  command(colourSubmenu, "Extract Embedded Thumbnails…", #selector(extractThumbsMenu))
+  command(colourSubmenu, "Remove Embedded Thumbnail", #selector(removeThumbsMenu))
+  metadataMenu.addItem(.separator())
+  command(metadataMenu, "Copy XMP Tags", #selector(copyXMPMenu))
+  command(metadataMenu, "Stage Copied XMP Tags", #selector(pasteXMPMenu))
+  command(metadataMenu, "Stage Tags from XMP Sidecar…", #selector(importSidecarMenu))
+  command(metadataMenu, "Match Adjacent XMP Sidecars…", #selector(matchSidecarsMenu))
+  command(metadataMenu, "Export XMP Sidecars…", #selector(exportSidecarsMenu))
+  command(metadataMenu, "Import Metadata from CSV…", #selector(importCSVMenu))
+  command(metadataMenu, "Export Metadata as CSV…", #selector(exportCSVMenu))
+  metadataMenu.addItem(.separator())
+  command(metadataMenu, "Clean Up _original Backups…", #selector(cleanUpBackupsMenu))
+
   let view=addMenu("View")
   for (index, mode) in WorkspaceMode.allCases.enumerated() {
    command(view, "\(mode.rawValue) Workspace", #selector(selectWorkspaceFromMenu(_:)), key: String(index + 1)).tag = index
@@ -1199,6 +1273,26 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSToolbarDel
  @objc private func pasteLocation() {
   if let point = library.pastedLocation() { library.stageLocation(point, targets: library.selectedTargets) }
  }
+ @objc private func adjustTimestampsMenu() { library.adjustTimestamps(for: library.selectedTargets) }
+ @objc private func parseFilenameDatesMenu() { library.showFilenameDateParser(for: library.selectedTargets) }
+ @objc private func syncFileDatesMenu() { library.syncFileDatesToCaptureDate(for: library.selectedTargets) }
+ @objc private func matchGPXMenu() { library.matchGPX(for: library.selectedTargets) }
+ @objc private func batchFindReplaceMenu() { library.showBatchFindReplace(for: library.selectedTargets) }
+ @objc private func stripMetadataMenu() { library.showStripMetadata(for: library.selectedTargets) }
+ @objc private func setCoverArtworkMenu() { library.stageCoverArtwork(for: library.selectedTargets) }
+ @objc private func removeCoverArtworkMenu() { library.removeCoverArtwork(for: library.selectedTargets) }
+ @objc private func assignICCMenu() { library.assignICCProfile(for: library.selectedTargets) }
+ @objc private func removeICCMenu() { library.removeICCProfile(for: library.selectedTargets) }
+ @objc private func extractThumbsMenu() { library.extractEmbeddedThumbnails(for: library.selectedTargets) }
+ @objc private func removeThumbsMenu() { library.removeEmbeddedThumbnails(for: library.selectedTargets) }
+ @objc private func copyXMPMenu() { if let url = library.selectedTargets.first { library.copyXMP(from: url) } }
+ @objc private func pasteXMPMenu() { library.pasteXMP(to: library.selectedTargets) }
+ @objc private func importSidecarMenu() { library.importSidecar(for: library.selectedTargets) }
+ @objc private func matchSidecarsMenu() { library.matchSidecars(for: library.selectedTargets) }
+ @objc private func exportSidecarsMenu() { library.exportSidecars(for: library.selectedTargets) }
+ @objc private func importCSVMenu() { library.importMetadataCSV(for: library.selectedTargets) }
+ @objc private func exportCSVMenu() { library.exportMetadataCSV(for: library.selectedTargets) }
+ @objc private func cleanUpBackupsMenu() { library.cleanUpOriginalBackups() }
  @objc private func saveFavouriteLocation() {
   guard library.selectedMapLocation != nil || library.lastMapPoint != nil else {
    library.message = "Pick a map point or select a geotagged file to save a favourite."
@@ -1221,6 +1315,20 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSToolbarDel
   case #selector(copyMetadata): return workspaceAvailable && library.mode == .transfer && library.matched > 0 && library.exif != nil
   case #selector(copyLocation): return workspaceAvailable && library.selectedLocation != nil
   case #selector(pasteLocation): return workspaceAvailable && library.exif != nil && !library.selectedTargets.isEmpty
+  case #selector(adjustTimestampsMenu), #selector(parseFilenameDatesMenu), #selector(syncFileDatesMenu),
+       #selector(matchGPXMenu), #selector(batchFindReplaceMenu), #selector(stripMetadataMenu),
+       #selector(assignICCMenu), #selector(removeICCMenu), #selector(extractThumbsMenu), #selector(removeThumbsMenu),
+       #selector(importSidecarMenu), #selector(matchSidecarsMenu), #selector(exportSidecarsMenu),
+       #selector(importCSVMenu), #selector(exportCSVMenu):
+   return workspaceAvailable && !library.mediaLoading && library.exif != nil && !library.selectedTargets.isEmpty
+  case #selector(setCoverArtworkMenu), #selector(removeCoverArtworkMenu):
+   return workspaceAvailable && !library.mediaLoading && library.exif != nil && !library.artworkTargets(library.selectedTargets).isEmpty
+  case #selector(copyXMPMenu):
+   return workspaceAvailable && !library.mediaLoading && library.exif != nil && library.selectedTargets.count == 1
+  case #selector(pasteXMPMenu):
+   return workspaceAvailable && !library.mediaLoading && library.exif != nil && !library.selectedTargets.isEmpty && library.canPasteXMP
+  case #selector(cleanUpBackupsMenu):
+   return workspaceAvailable && !library.mediaLoading
   case #selector(applySavedWorkflow(_:)): return canApplySavedWorkflow
   case #selector(saveChanges):
    item.title = library.showWorkflows ? "Save Preset" : "Save Metadata Changes"

@@ -243,6 +243,8 @@ struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.joongaAccent) private var accent
     @State private var showPreviewOnLaunch = JoongaTagStorage.object(forKey: "ShowPreviewOnLaunch") as? Bool ?? true
+    @State private var preserveFileModifyDate = JoongaTagStorage.bool(forKey: "PreserveFileModifyDate", default: true)
+    @State private var keepOriginalBackups = JoongaTagStorage.bool(forKey: "KeepOriginalBackups", default: true)
     @State private var confirmingUninstall = false
     @State private var uninstallError: String?
     @State private var exifToolInput = ""
@@ -305,6 +307,17 @@ struct SettingsView: View {
                         }
                     }
                 }
+                Section("Saving") {
+                    Toggle("Preserve file modification dates", isOn: $preserveFileModifyDate)
+                        .tint(accent.tint)
+                    Toggle("Keep _original backup files", isOn: $keepOriginalBackups)
+                        .tint(accent.tint)
+                    Text(keepOriginalBackups
+                         ? "ExifTool saves a copy ending in _original beside modified files."
+                         : "Writes update files directly in place without creating _original backups.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
                 Section("Tools and data") {
                     LabeledContent("ExifTool") {
                         VStack(alignment: .leading, spacing: 8) {
@@ -361,6 +374,14 @@ struct SettingsView: View {
         .onChange(of: showPreviewOnLaunch) {
             JoongaTagStorage.set($0, forKey: "ShowPreviewOnLaunch")
             library.showInspector = $0
+        }
+        .onChange(of: preserveFileModifyDate) {
+            JoongaTagStorage.set($0, forKey: "PreserveFileModifyDate")
+            library.preserveFileModifyDate = $0
+        }
+        .onChange(of: keepOriginalBackups) {
+            JoongaTagStorage.set($0, forKey: "KeepOriginalBackups")
+            library.keepOriginalBackups = $0
         }
         .confirmationDialog("Uninstall Joonga Tag?", isPresented: $confirmingUninstall, titleVisibility: .visible) {
             Button("Uninstall", role: .destructive) {

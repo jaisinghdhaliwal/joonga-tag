@@ -16,6 +16,12 @@ mkdir -p build/cache "$app/Contents/MacOS" "$resources"
 
 cp ../mcp/joonga_tag.py "$resources/joonga_tag.py"
 
+if [[ -z "${DEVELOPER_DIR:-}" ]] &&
+    ! xcrun --find actool >/dev/null 2>&1 &&
+    [[ -d /Applications/Xcode.app/Contents/Developer ]]; then
+    export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
+fi
+
 for architecture in arm64 x86_64; do
     swiftc -target "${architecture}-apple-macos${deployment_target}" -module-cache-path "build/cache/$architecture" \
         Sources/*.swift -o "build/Joonga Tag.$architecture"
@@ -29,12 +35,6 @@ accent_name=JoongaAccent
 accent_catalog="$PWD/Appearance.xcassets"
 catalog="$PWD/build/icon-catalog"
 partial="$catalog/Icon-Info.plist"
-
-if [[ "$icon_mode" != --icon-catalog && -z "${DEVELOPER_DIR:-}" ]] &&
-    ! xcrun --find actool >/dev/null 2>&1 &&
-    [[ -d /Applications/Xcode.app/Contents/Developer ]]; then
-    export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
-fi
 
 compile_catalog() {
     mkdir -p "$catalog"
@@ -133,4 +133,5 @@ if [[ -f "$exiftool_dir/README" ]]; then
     cp "$exiftool_dir/README" "$resources/exiftool/README"
 fi
 
+xattr -cr "$app" 2>/dev/null || true
 codesign --force --sign - "$app"

@@ -364,7 +364,11 @@ struct MediaTable: NSViewRepresentable {
             }
             for (title, action, enabled) in [
                 ("Adjust Timestamps…", #selector(adjustTimestampsSelection), true),
+                ("Parse Dates from Filenames…", #selector(parseFilenameDatesSelection), true),
+                ("Sync File Dates to Capture Date…", #selector(syncFileDatesSelection), true),
                 ("Match GPX Track…", #selector(matchGPXSelection), true),
+                ("Batch Find & Replace…", #selector(batchFindReplaceSelection), true),
+                ("Strip Metadata…", #selector(stripMetadataSelection), true),
                 ("Set Cover Artwork…", #selector(stageCoverSelection), !library.artworkTargets(library.selectedTargets).isEmpty),
                 ("Remove Cover Artwork", #selector(removeCoverSelection), !library.artworkTargets(library.selectedTargets).isEmpty),
                 ("Copy XMP Tags", #selector(copyXMPSelection), library.selectedTargets.count == 1),
@@ -378,6 +382,21 @@ struct MediaTable: NSViewRepresentable {
                 let item = submenu.addItem(withTitle: title, action: action, keyEquivalent: "")
                 item.target = self
                 item.isEnabled = available && enabled
+            }
+            let colourItem = submenu.addItem(withTitle: "Colour & Thumbnail", action: nil, keyEquivalent: "")
+            let colourMenu = NSMenu(title: "Colour & Thumbnail")
+            colourMenu.autoenablesItems = false
+            colourItem.submenu = colourMenu
+            colourItem.isEnabled = available
+            for (title, action) in [
+                ("Assign ICC Profile…", #selector(assignICCSelection)),
+                ("Remove ICC Profile", #selector(removeICCSelection)),
+                ("Extract Embedded Thumbnails…", #selector(extractThumbsSelection)),
+                ("Remove Embedded Thumbnail", #selector(removeThumbsSelection)),
+            ] {
+                let item = colourMenu.addItem(withTitle: title, action: action, keyEquivalent: "")
+                item.target = self
+                item.isEnabled = available
             }
             menu.addItem(.separator())
             let copyLoc = menu.addItem(withTitle: "Copy Location", action: #selector(copyLocation), keyEquivalent: "")
@@ -479,7 +498,15 @@ struct MediaTable: NSViewRepresentable {
         @objc private func exportSidecarSelection() { library.exportSidecars(for: library.selectedTargets) }
         @objc private func exportCSVSelection() { library.exportMetadataCSV(for: library.selectedTargets) }
         @objc private func adjustTimestampsSelection() { library.adjustTimestamps(for: library.selectedTargets) }
+        @objc private func parseFilenameDatesSelection() { library.showFilenameDateParser(for: library.selectedTargets) }
+        @objc private func syncFileDatesSelection() { library.syncFileDatesToCaptureDate(for: library.selectedTargets) }
         @objc private func matchGPXSelection() { library.matchGPX(for: library.selectedTargets) }
+        @objc private func batchFindReplaceSelection() { library.showBatchFindReplace(for: library.selectedTargets) }
+        @objc private func stripMetadataSelection() { library.showStripMetadata(for: library.selectedTargets) }
+        @objc private func assignICCSelection() { library.assignICCProfile(for: library.selectedTargets) }
+        @objc private func removeICCSelection() { library.removeICCProfile(for: library.selectedTargets) }
+        @objc private func extractThumbsSelection() { library.extractEmbeddedThumbnails(for: library.selectedTargets) }
+        @objc private func removeThumbsSelection() { library.removeEmbeddedThumbnails(for: library.selectedTargets) }
         @objc private func stageCoverSelection() { library.stageCoverArtwork(for: library.selectedTargets) }
         @objc private func removeCoverSelection() { library.removeCoverArtwork(for: library.selectedTargets) }
         @objc private func stageWorkflow() { library.showWorkflows = true }

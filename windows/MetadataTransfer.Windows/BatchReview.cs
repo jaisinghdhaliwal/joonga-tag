@@ -31,7 +31,8 @@ internal sealed class BatchReviewRow(string path, string[] details, bool canStag
 public sealed partial class MainWindow
 {
     private HashSet<string> ReviewBatch(string title, List<BatchReviewRow> rows,
-        string detail = "Review proposed changes. Save changes writes the staged edits.")
+        string detail = "Review proposed changes. Save changes writes the staged edits.",
+        string confirmLabel = "Stage changes")
     {
         var ready = rows.Count(row => row.CanStage);
         var dialog = UI.Window(title, 780, 510, this);
@@ -66,7 +67,7 @@ public sealed partial class MainWindow
         content.Children.Add(header);
 
         var footer = new DockPanel { Margin = new Thickness(0, 12, 0, 0) };
-        var accept = UI.Button(ready > 0 ? "Stage changes" : "Done", () => dialog.DialogResult = true);
+        var accept = UI.Button(ready > 0 ? confirmLabel : "Done", () => dialog.DialogResult = true);
         accept.IsDefault = true;
         accept.SetResourceReference(StyleProperty, "JoongaAccentButtonStyle");
         var actions = UI.Horizontal();

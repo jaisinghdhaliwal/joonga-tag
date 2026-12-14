@@ -29,7 +29,7 @@ public static partial class Metadata
         return "Other Metadata";
     }
     public static readonly string[] Categories = ["Information", "Camera & Lens", "Capture Settings", "Dates & Times", "Location", "Video", "Audio", "Colour", "Other Metadata"];
-    private static readonly string[] Common = ["Make","Model","LensMake","LensModel","LensInfo","Software","FNumber","ExposureTime","ISO","FocalLength","DateTimeOriginal","CreateDate","ModifyDate","Artist","Copyright","Title","Description","Keywords","GPSLatitude","GPSLongitude","GPSAltitude"];
+    private static readonly string[] Common = ["Make","Model","LensMake","LensModel","LensInfo","Software","FNumber","ExposureTime","ISO","FocalLength","DateTimeOriginal","CreateDate","ModifyDate","Artist","Copyright","Title","Description","Keywords","XMP-xmp:Rating","XMP-xmp:Label","GPSLatitude","GPSLongitude","GPSAltitude"];
     private static HashSet<string> Values(Dictionary<string,string> doc, string key)
     {
         if (key is "Make" or "Model") return doc.Where(x => Name(x.Key) == key).Select(x=>x.Value).ToHashSet();
@@ -40,7 +40,7 @@ public static partial class Metadata
         var keys = targets.Concat(references).SelectMany(x => x.Keys).Where(Visible).Select(Canonical).ToHashSet();
         if (includeEmpty)
             foreach (var name in Common)
-                if (!keys.Any(k => Name(k) == name && Group(k) != "Composite")) keys.Add(name);
+                if (!keys.Any(k => Name(k).Equals(Name(name), StringComparison.OrdinalIgnoreCase) && Group(k) != "Composite")) keys.Add(name);
         var fields = new List<MetadataField>();
         foreach (var key in keys.Order(StringComparer.OrdinalIgnoreCase))
         {

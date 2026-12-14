@@ -26,9 +26,29 @@ public sealed partial class MainWindow
             return item;
         }
         Add("Adjust timestamps…", async () => await AdjustTimestampsAsync(targets()));
+        Add("Parse dates from filenames…", async () => await ParseFilenameDatesAsync(targets()));
+        Add("Sync file dates to capture date…", async () => await SyncFileDatesAsync(targets()));
         Add("Match GPX track…", async () => await MatchGpxAsync(targets()));
+        menu.Items.Add(new Separator());
+        Add("Batch find & replace…", async () => await BatchFindReplaceAsync(targets()));
+        Add("Strip metadata…", () => StripMetadata(targets()));
         var setArtwork = Add("Set cover artwork…", async () => await StageCoverArtworkAsync(targets(), false));
         var removeArtwork = Add("Remove cover artwork", async () => await StageCoverArtworkAsync(targets(), true));
+        var colourThumb = new MenuItem { Header = "Colour & thumbnail" };
+        var assignIcc = new MenuItem { Header = "Assign ICC profile…" };
+        assignIcc.Click += (_, _) => AssignIccProfile(targets());
+        var removeIcc = new MenuItem { Header = "Remove ICC profile" };
+        removeIcc.Click += (_, _) => RemoveIccProfile(targets());
+        var extractThumbs = new MenuItem { Header = "Extract embedded thumbnails…" };
+        extractThumbs.Click += async (_, _) => await ExtractThumbnailsAsync(targets());
+        var removeThumbs = new MenuItem { Header = "Remove embedded thumbnail" };
+        removeThumbs.Click += (_, _) => RemoveEmbeddedThumbnail(targets());
+        colourThumb.Items.Add(assignIcc);
+        colourThumb.Items.Add(removeIcc);
+        colourThumb.Items.Add(new Separator());
+        colourThumb.Items.Add(extractThumbs);
+        colourThumb.Items.Add(removeThumbs);
+        menu.Items.Add(colourThumb);
         menu.Items.Add(new Separator());
         var copyTags = Add("Copy XMP tags", async () =>
         {

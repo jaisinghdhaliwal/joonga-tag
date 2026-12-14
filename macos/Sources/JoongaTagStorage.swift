@@ -28,7 +28,8 @@ enum JoongaTagStorage {
         var current = defaults.persistentDomain(forName: domain) ?? [:]
         current.merge(previous) { latest, _ in latest }
         let keys: Set<String> = ["CustomExifToolPath", "ShowPreviewOnLaunch", "DefaultExportsBookmark",
-            "MapFavourites", "WorkspaceMapStyle", "MapShowsSelectedOnly", "PersonalPresets"]
+            "MapFavourites", "WorkspaceMapStyle", "MapShowsSelectedOnly", "PersonalPresets",
+            "PreserveFileModifyDate", "KeepOriginalBackups", "ActiveTagProfile", "TagProfiles"]
         let migrated = current.filter { keys.contains($0.key) || $0.key.hasPrefix("MediaColumns") }
             .mapValues { value in (value as? Data)?.base64EncodedString() as Any? ?? value }
         persist(migrated)
@@ -46,6 +47,9 @@ enum JoongaTagStorage {
     }
 
     static func object(forKey key: String) -> Any? { values[key] }
+    static func bool(forKey key: String, default fallback: Bool) -> Bool {
+        (values[key] as? Bool) ?? fallback
+    }
     static func string(forKey key: String) -> String? { values[key] as? String }
     static func stringArray(forKey key: String) -> [String]? { values[key] as? [String] }
     static func data(forKey key: String) -> Data? {

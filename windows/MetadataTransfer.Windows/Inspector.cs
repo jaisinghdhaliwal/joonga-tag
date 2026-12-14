@@ -18,11 +18,10 @@ internal sealed class Inspector : DockPanel
     private readonly TextBlock heading=UI.Text("Preview",14,true);
     private readonly TextBlock title=UI.Text("No selection",16,true),description=UI.Muted("Select a file to preview its metadata.");
     private readonly Image image=new(){Height=172,Stretch=Stretch.Uniform,Margin=new Thickness(0,0,0,16)};
-    private readonly Button save,revert;
+    private readonly Button save,revert,addTag,profileButton;
     private readonly StackPanel editingControls=new();
     private readonly TextBlock count=UI.Muted("");
     private readonly TextBlock pendingLocation=UI.Muted("");
-    private readonly TextBox tagName=UI.Input("Tag name, for example XMP:Artist"),tagValue=UI.Input("New tag value");
     private readonly HashSet<string> collapsed=["Other Metadata"];
     private MetadataField[] fields=[];private GeoPoint[] locations=[];private string[] paths=[];
     private bool locked, reading, canCompare, workspaceEditing;
@@ -31,6 +30,15 @@ internal sealed class Inspector : DockPanel
     private string? thumbnailPath, readMessage;
     private bool showAdvancedDates;
     public Action<string,string>? Stage;
+    public Action<string,string[],string[]>? StageKeywordDelta;
+    public Action? AddTagRequested;
+    public Func<string,Dictionary<string,string>?>? InspectedTagsFor;
+    public Func<string,Dictionary<string,string>?>? DraftMapFor;
+    public string ActiveProfileId { get; set; } = TagProfile.AllId;
+    public List<TagProfile> CustomProfiles { get; set; } = [];
+    public Action<string>? ProfileSelected;
+    public Action<string[]>? SaveProfileRequested;
+    public Action<string>? DeleteProfileRequested;
     public Func<UnifiedDateSummary>? GetUnifiedDateSummary;
     public Func<string,bool>? StageUnifiedDate;
     public Action<string,bool>? StageUnifiedTimeZone;
@@ -45,6 +53,8 @@ internal sealed class Inspector : DockPanel
         var header=new DockPanel{Margin=new Thickness(18,10,12,10)};
         close=UI.IconButton("\uE76C","Hide preview",()=>HideRequested?.Invoke(),"Ctrl+I");
         DockPanel.SetDock(close,Dock.Right);header.Children.Add(close);
+        profileButton = UI.IconButton("\uE71C", "Tag visibility profile", OpenProfileMenu);
+        DockPanel.SetDock(profileButton, Dock.Right); header.Children.Add(profileButton);
         DockPanel.SetDock(sectionJump,Dock.Right);header.Children.Add(sectionJump);
         System.Windows.Automation.AutomationProperties.SetName(sectionJump,"Jump to metadata section");
         sectionJump.SelectionChanged+=(_,_)=> {
@@ -68,16 +78,11 @@ internal sealed class Inspector : DockPanel
         save=UI.Button("Save changes",()=>SaveRequested?.Invoke(),"Write changes to every selected file · Ctrl+S");
         save.SetResourceReference(StyleProperty,"JoongaAccentButtonStyle");
         revert=UI.Button("Revert",()=>RevertRequested?.Invoke());
+        addTag=UI.Button("Add tag…",()=>AddTagRequested?.Invoke(),"Browse or add any writable ExifTool tag");
         editingControls.Children.Add(UI.Muted("Blank values remove a tag when saved."));
-        editingControls.Children.Add(UI.Horizontal(revert,save));editingControls.Children.Add(count);editingControls.Children.Add(pendingLocation);
+        editingControls.Children.Add(UI.Horizontal(revert,addTag,save));editingControls.Children.Add(count);editingControls.Children.Add(pendingLocation);
         pendingLocation.Visibility=Visibility.Collapsed;
-        var newTag=new Expander{Header="Add another tag",Margin=new Thickness(0,10,0,10)};
-        var addPanel=new StackPanel();addPanel.Children.Add(UI.Muted("Tag name"));addPanel.Children.Add(tagName);addPanel.Children.Add(UI.Muted("Value"));addPanel.Children.Add(tagValue);
-        addPanel.Children.Add(UI.Button("Add to selected files",()=>
-        {
-            var key=tagName.Text.Trim();if(!WorkflowRules.Valid("-"+key+"="+tagValue.Text)){UI.Dialog(Application.Current?.MainWindow, "Enter a tag such as XMP:Artist.","Invalid tag");return;}
-            Stage?.Invoke(key,tagValue.Text);tagName.Clear();tagValue.Clear();
-        }));newTag.Content=addPanel;editingControls.Children.Add(newTag);content.Children.Add(editingControls);content.Children.Add(groups);
+        content.Children.Add(editingControls);content.Children.Add(groups);
         edit.Checked+=(_,_)=>Render();edit.Unchecked+=(_,_)=>Render();search.TextChanged+=(_,_)=>Render();differences.Checked+=(_,_)=>Render();differences.Unchecked+=(_,_)=>Render();Render();
     }
     internal void EnableEditing()=>edit.IsChecked=true;
@@ -113,9 +118,49 @@ internal sealed class Inspector : DockPanel
     private void UpdateControls()
     {
         bool available = !locked && !reading && readMessage is null && paths.Length > 0;
-        search.IsEnabled = edit.IsEnabled = editingControls.IsEnabled = available;
+        search.IsEnabled = edit.IsEnabled = editingControls.IsEnabled = addTag.IsEnabled = available;
+        profileButton.IsEnabled = !locked && !reading;
         differences.IsEnabled = available && canCompare && !Editing;
         save.IsEnabled = revert.IsEnabled = available && pending > 0;
+    }
+
+    private void OpenProfileMenu()
+    {
+        var menu = new ContextMenu();
+        foreach (var profile in TagProfile.BuiltIn.Concat(CustomProfiles))
+        {
+            var item = new MenuItem
+            {
+                Header = profile.Name,
+                IsCheckable = true,
+                IsChecked = profile.Id == ActiveProfileId
+            };
+            item.Click += (_, _) =>
+            {
+                ActiveProfileId = profile.Id;
+                ProfileSelected?.Invoke(profile.Id);
+                Render();
+            };
+            menu.Items.Add(item);
+        }
+        menu.Items.Add(new Separator());
+        var saveProfile = new MenuItem { Header = "Save pinned tags as profile…", IsEnabled = PinnedTags.Count > 0 };
+        saveProfile.Click += (_, _) => SaveProfileRequested?.Invoke(PinnedTags.Order(StringComparer.OrdinalIgnoreCase).ToArray());
+        menu.Items.Add(saveProfile);
+        if (CustomProfiles.Count > 0)
+        {
+            var deleteMenu = new MenuItem { Header = "Delete custom profile" };
+            foreach (var profile in CustomProfiles)
+            {
+                var del = new MenuItem { Header = profile.Name };
+                del.Click += (_, _) => DeleteProfileRequested?.Invoke(profile.Id);
+                deleteMenu.Items.Add(del);
+            }
+            menu.Items.Add(deleteMenu);
+        }
+        menu.PlacementTarget = profileButton;
+        menu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
+        menu.IsOpen = true;
     }
     public Task SetSelection(string[] selected, string side)
     {
@@ -162,10 +207,12 @@ internal sealed class Inspector : DockPanel
             return;
         }
         var query=search.Text.Trim();
+        var activeProfile = TagProfile.BuiltIn.Concat(CustomProfiles).FirstOrDefault(p => p.Id == ActiveProfileId) ?? TagProfile.BuiltIn[0];
         bool differencesOnly=!Editing&&canCompare&&differences.IsChecked==true;
         var filtered=fields.Where(f=>(!differencesOnly||f.Different) &&
             (Editing||f.Mixed||f.Value.Length>0||f.Reference is not null) &&
-            (query.Length==0||$"{f.Category} {Metadata.Readable(f.Name)} {f.Tag} {f.Value} {f.Reference}".Contains(query,StringComparison.OrdinalIgnoreCase))).ToArray();
+            (query.Length>0 ? $"{f.Category} {Metadata.Readable(f.Name)} {f.Tag} {f.Value} {f.Reference}".Contains(query,StringComparison.OrdinalIgnoreCase)
+                            : activeProfile.Allows(f.Tag, f.Name, f.Category, PinnedTags))).ToArray();
         bool showLocation = query.Length == 0 || "Location GPS Map".Contains(query,StringComparison.OrdinalIgnoreCase);
         bool showUnifiedDatesSearch = query.Length == 0 || "Dates Times Date Time Time Zone Daylight Saving DST".Contains(query,StringComparison.OrdinalIgnoreCase);
         if(filtered.Length==0 && (!showLocation||workspaceEditing) && !showUnifiedDatesSearch){groups.Children.Add(UI.Muted("No matching metadata."));return;}
@@ -209,18 +256,7 @@ internal sealed class Inspector : DockPanel
                     var valuePanel=new StackPanel();Grid.SetColumn(valuePanel,1);row.Children.Add(valuePanel);
                     if(Editing&&f.WriteTag is not null)
                     {
-                        var underlying=fields.FirstOrDefault(x=>x.Tag==f.WriteTag)??f;
-                        var (draft,mixedDrafts)=DraftValue?.Invoke(f.WriteTag)??default;
-                        var box=UI.Input("Edit "+Metadata.Readable(f.Name),draft??(underlying.Mixed||mixedDrafts?"":underlying.Value));
-                        box.FontSize=12;box.FontWeight=FontWeights.Normal;box.ToolTip=$"Writes {f.WriteTag} to {paths.Length} selected files. Empty means remove.";
-                        var hint=UI.Muted(mixedDrafts?"Pending edits differ":draft is not null?"Unsaved":underlying.Mixed?"Multiple values":box.Text.Length==0?"Not set · enter a value":"",10);
-                        if(mixedDrafts||underlying.Mixed&&draft is null)
-                            UI.SetStatusText(hint,hint.Text,UI.Orange);
-                        hint.Visibility=hint.Text.Length==0?Visibility.Collapsed:Visibility.Visible;
-                        var displayedValue=box.Text;
-                        box.TextChanged+=(_,_)=>{if(box.Text==displayedValue)return;displayedValue=box.Text;Stage?.Invoke(f.WriteTag,box.Text);UI.SetStatusText(hint,"Unsaved",null);hint.Visibility=Visibility.Visible;};
-                        valuePanel.Children.Add(box);valuePanel.Children.Add(hint);
-                        if(f.Group=="Composite")valuePanel.Children.Add(UI.Muted("Edits "+Metadata.Readable(f.WriteTag.Split(':').Last()),9));
+                        RenderEditableTag(valuePanel, f);
                     }
                     else
                     {
@@ -475,6 +511,272 @@ internal sealed class Inspector : DockPanel
         }
     }
 
+    private void RenderEditableTag(StackPanel valuePanel, MetadataField f)
+    {
+        var tag = f.WriteTag!;
+        var underlying = fields.FirstOrDefault(x => x.Tag == tag) ?? f;
+        var (draft, mixedDrafts) = DraftValue?.Invoke(tag) ?? default;
+        var effectiveValue = draft ?? (underlying.Mixed || mixedDrafts ? "" : underlying.Value);
+
+        void AddStatusHint(string emptyHint = "")
+        {
+            var hint = UI.Muted(
+                mixedDrafts ? "Pending edits differ" :
+                draft is not null ? "Unsaved" :
+                underlying.Mixed ? "Multiple values" : emptyHint, 10);
+            if (mixedDrafts || (underlying.Mixed && draft is null))
+                UI.SetStatusText(hint, hint.Text, UI.Orange);
+            hint.Visibility = hint.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+            valuePanel.Children.Add(hint);
+            if (f.Group == "Composite")
+                valuePanel.Children.Add(UI.Muted("Edits " + Metadata.Readable(tag.Split(':').Last()), 9));
+        }
+
+        if (TagValueSupport.IsKeywordTag(tag))
+        {
+            var lists = paths.Select(path =>
+            {
+                var raw = DraftMapFor?.Invoke(path)?.GetValueOrDefault(tag)
+                    ?? InspectedTagsFor?.Invoke(path)?.GetValueOrDefault(tag)
+                    ?? "";
+                return TagValueSupport.ParseKeywords(raw);
+            }).ToArray();
+
+            var ordered = new List<string>();
+            var counts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            foreach (var list in lists)
+            {
+                var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var word in list)
+                {
+                    if (!seen.Add(word)) continue;
+                    if (!counts.ContainsKey(word)) ordered.Add(word);
+                    counts[word] = counts.GetValueOrDefault(word) + 1;
+                }
+            }
+
+            if (ordered.Count > 0)
+            {
+                var chips = new WrapPanel { Margin = new Thickness(0, 0, 0, 5) };
+                foreach (var word in ordered)
+                {
+                    var shared = counts[word] == lists.Length;
+                    var removeBtn = new Button
+                    {
+                        Content = "×",
+                        Padding = new Thickness(4, 0, 2, 0),
+                        Margin = new Thickness(4, 0, 0, 0),
+                        BorderThickness = new Thickness(0),
+                        Background = Brushes.Transparent,
+                        FontSize = 11,
+                        ToolTip = shared ? $"Remove {word}" : $"Present on some files · click to remove {word}"
+                    };
+                    var captured = word;
+                    removeBtn.Click += (_, _) =>
+                    {
+                        StageKeywordDelta?.Invoke(tag, [], [captured]);
+                        Render();
+                    };
+                    var chipContent = UI.Horizontal(UI.Text(word, 11), removeBtn);
+                    var chip = new Border
+                    {
+                        Child = chipContent,
+                        Padding = new Thickness(7, 2, 4, 2),
+                        Margin = new Thickness(0, 0, 5, 5),
+                        CornerRadius = new CornerRadius(5),
+                        Background = shared ? UI.Subtle : new SolidColorBrush(Color.FromArgb(36, 209, 133, 38)),
+                        BorderBrush = shared ? UI.Subtle : UI.Orange,
+                        BorderThickness = new Thickness(1)
+                    };
+                    chips.Children.Add(chip);
+                }
+                valuePanel.Children.Add(chips);
+            }
+
+            var addInput = UI.Input("Add keyword…");
+            addInput.FontSize = 12;
+            addInput.ToolTip = $"Press Enter to add keywords to {tag}";
+            addInput.KeyDown += (_, e) =>
+            {
+                if (e.Key != System.Windows.Input.Key.Enter) return;
+                var additions = TagValueSupport.ParseKeywords(addInput.Text);
+                if (additions.Length == 0) return;
+                StageKeywordDelta?.Invoke(tag, additions, []);
+                addInput.Clear();
+                Render();
+                e.Handled = true;
+            };
+            valuePanel.Children.Add(addInput);
+            AddStatusHint();
+            return;
+        }
+
+        if (TagValueSupport.IsRatingTag(tag))
+        {
+            var isPercent = TagValueSupport.TagName(tag).Equals("ratingpercent", StringComparison.OrdinalIgnoreCase);
+            int? activeStars = mixedDrafts ? null
+                : double.TryParse(effectiveValue.Trim(), out var num)
+                    ? Math.Clamp((int)Math.Round(isPercent ? num / 20.0 : num), 0, 5)
+                    : (effectiveValue.Length == 0 ? 0 : null);
+            var bar = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 2, 0, 2) };
+            var mixed = mixedDrafts || (underlying.Mixed && draft is null);
+            for (var star = 1; star <= 5; star++)
+            {
+                var captured = star;
+                var filled = (activeStars ?? 0) >= star;
+                var btn = new Button
+                {
+                    Content = new TextBlock
+                    {
+                        Text = filled ? "\uE735" : "\uE734",
+                        FontFamily = UI.IconFont,
+                        FontSize = 14,
+                        Foreground = filled
+                            ? (mixed ? UI.Orange : (Brush)Application.Current.FindResource(SystemColors.AccentColorBrushKey))
+                            : Brushes.Gray
+                    },
+                    Width = 26,
+                    Height = 26,
+                    Padding = new Thickness(0),
+                    Margin = new Thickness(0, 0, 2, 0),
+                    Background = Brushes.Transparent,
+                    BorderThickness = new Thickness(0),
+                    ToolTip = $"Set rating to {star} stars"
+                };
+                btn.Click += (_, _) =>
+                {
+                    var next = activeStars == captured ? "" : (isPercent ? (captured * 20).ToString() : captured.ToString());
+                    Stage?.Invoke(tag, next);
+                    Render();
+                };
+                bar.Children.Add(btn);
+            }
+            if ((activeStars ?? 0) > 0)
+            {
+                var clearBtn = UI.Button("Clear", () => { Stage?.Invoke(tag, ""); Render(); });
+                clearBtn.MinHeight = 24;
+                clearBtn.Padding = new Thickness(6, 2, 6, 2);
+                bar.Children.Add(clearBtn);
+            }
+            valuePanel.Children.Add(bar);
+            AddStatusHint();
+            return;
+        }
+
+        if (TagValueSupport.IsLabelTag(tag))
+        {
+            var mixed = mixedDrafts || (underlying.Mixed && draft is null);
+            var bar = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 2, 0, 2) };
+            Brush Swatch(string name) => name.ToLowerInvariant() switch
+            {
+                "red" => new SolidColorBrush(Color.FromRgb(220, 68, 68)),
+                "yellow" => new SolidColorBrush(Color.FromRgb(230, 180, 34)),
+                "green" => new SolidColorBrush(Color.FromRgb(56, 168, 86)),
+                "blue" => new SolidColorBrush(Color.FromRgb(54, 125, 224)),
+                "purple" => new SolidColorBrush(Color.FromRgb(154, 86, 214)),
+                _ => Brushes.Transparent
+            };
+            foreach (var label in TagValueSupport.StandardLabels)
+            {
+                var captured = label;
+                var selected = !mixed && effectiveValue.Equals(label, StringComparison.OrdinalIgnoreCase);
+                var dot = new System.Windows.Shapes.Ellipse
+                {
+                    Width = 13,
+                    Height = 13,
+                    Fill = Swatch(label),
+                    Stroke = label.Length == 0 ? Brushes.Gray : Brushes.Transparent,
+                    StrokeThickness = label.Length == 0 ? 1.2 : 0
+                };
+                var ring = new Border
+                {
+                    Child = dot,
+                    Padding = new Thickness(2),
+                    CornerRadius = new CornerRadius(10),
+                    BorderThickness = new Thickness(selected ? 2 : 0),
+                    BorderBrush = selected ? (Brush)Application.Current.FindResource(SystemColors.AccentColorBrushKey) : Brushes.Transparent
+                };
+                var btn = new Button
+                {
+                    Content = ring,
+                    Width = 24,
+                    Height = 24,
+                    Padding = new Thickness(0),
+                    Margin = new Thickness(0, 0, 3, 0),
+                    Background = Brushes.Transparent,
+                    BorderThickness = new Thickness(0),
+                    ToolTip = label.Length == 0 ? "No colour label" : label
+                };
+                btn.Click += (_, _) =>
+                {
+                    Stage?.Invoke(tag, captured);
+                    Render();
+                };
+                bar.Children.Add(btn);
+            }
+            valuePanel.Children.Add(bar);
+            if (effectiveValue.Length > 0 && !TagValueSupport.StandardLabels.Any(l => l.Equals(effectiveValue, StringComparison.OrdinalIgnoreCase)))
+                valuePanel.Children.Add(UI.Muted($"Custom: {effectiveValue}", 10));
+            AddStatusHint();
+            return;
+        }
+
+        if (TagValueSupport.EnumOptions(tag) is { } options)
+        {
+            var choices = new[] { "Not set" }.Concat(
+                (effectiveValue.Length > 0 ? new[] { effectiveValue }.Concat(options) : options).Distinct(StringComparer.Ordinal));
+            var combo = new ComboBox
+            {
+                ItemsSource = choices.ToArray(),
+                SelectedItem = effectiveValue.Length == 0 || mixedDrafts || (underlying.Mixed && draft is null) ? "Not set" : effectiveValue,
+                FontSize = 12,
+                ToolTip = $"Writes {tag} to {paths.Length} selected files."
+            };
+            combo.SelectionChanged += (_, _) =>
+            {
+                if (combo.SelectedItem is not string chosen) return;
+                var next = chosen == "Not set" ? "" : chosen;
+                if (next != effectiveValue)
+                {
+                    Stage?.Invoke(tag, next);
+                    Render();
+                }
+            };
+            valuePanel.Children.Add(combo);
+            AddStatusHint();
+            return;
+        }
+
+        var isMultiline = TagValueSupport.IsMultilineTag(tag);
+        var box = UI.Input("Edit " + Metadata.Readable(f.Name), effectiveValue, multiline: isMultiline);
+        box.FontSize = 12;
+        box.FontWeight = FontWeights.Normal;
+        if (isMultiline)
+        {
+            box.MinHeight = 56;
+            box.MaxHeight = 120;
+            box.VerticalContentAlignment = VerticalAlignment.Top;
+        }
+        box.ToolTip = $"Writes {tag} to {paths.Length} selected files. Empty means remove.";
+        var hint = UI.Muted(mixedDrafts ? "Pending edits differ" : draft is not null ? "Unsaved" : underlying.Mixed ? "Multiple values" : box.Text.Length == 0 ? "Not set · enter a value" : "", 10);
+        if (mixedDrafts || (underlying.Mixed && draft is null))
+            UI.SetStatusText(hint, hint.Text, UI.Orange);
+        hint.Visibility = hint.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+        var displayedValue = box.Text;
+        box.TextChanged += (_, _) =>
+        {
+            if (box.Text == displayedValue) return;
+            displayedValue = box.Text;
+            Stage?.Invoke(tag, box.Text);
+            UI.SetStatusText(hint, "Unsaved", null);
+            hint.Visibility = Visibility.Visible;
+        };
+        valuePanel.Children.Add(box);
+        valuePanel.Children.Add(hint);
+        if (f.Group == "Composite")
+            valuePanel.Children.Add(UI.Muted("Edits " + Metadata.Readable(tag.Split(':').Last()), 9));
+    }
+
     private void PopulateTagMenu(MetadataField field)
     {
         tagMenu.Items.Clear();
@@ -497,7 +799,7 @@ internal sealed class Inspector : DockPanel
         }
         void StageValue(string tag, string value)
         {
-            if (value.Length > 0 && WorkflowRules.Valid($"-{tag}={value}"))
+            if (value.Length > 0 && WorkflowRules.ValidWriteOperation($"-{tag}={value}"))
             {
                 Stage?.Invoke(tag, value);
                 Render();
