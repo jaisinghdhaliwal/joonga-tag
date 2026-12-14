@@ -1,9 +1,9 @@
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
-using Microsoft.VisualBasic.FileIO;
 using Microsoft.Win32;
 using MetadataTransfer.Core;
 
@@ -209,7 +209,7 @@ public sealed partial class MainWindow
                 UI.Dialog(dialog, "Enter a default time in HH:MM:SS format.", "Invalid time");
                 return;
             }
-            if (o.Length > 0 && (o == "Z" || CaptureTimestamp.ParseOffset(o) is null))
+            if (o.Length > 0 && (o == "Z" || CaptureTimestamp.Offset(o) is null))
             {
                 UI.Dialog(dialog, "Enter an offset such as +01:00 or -05:00.", "Invalid offset");
                 return;
@@ -592,7 +592,7 @@ public sealed partial class MainWindow
         {
             try
             {
-                FileSystem.DeleteFile(path, UIOption.OnlyErrorDialogs, RecycleOption.SendToRecycleBin);
+                SendToRecycleBin(path);
                 trashed++;
             }
             catch (Exception ex)
@@ -602,5 +602,40 @@ public sealed partial class MainWindow
         }
         status.Text = $"Moved {trashed} of {backups.Length} backup files to the Recycle Bin.";
         if (errors.Count > 0) UI.Results(this, "Backup cleanup errors", string.Join(Environment.NewLine, errors));
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct ShFileOpStruct
+    {
+        public nint hwnd;
+        public uint wFunc;
+        public string pFrom;
+        public string? pTo;
+        public ushort fFlags;
+        [MarshalAs(UnmanagedType.Bool)]
+        public bool fAnyOperationsAborted;
+        public nint hNameMappings;
+        public string? lpszProgressTitle;
+    }
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    private static extern int SHFileOperation(ref ShFileOpStruct fileOp);
+
+    private static void SendToRecycleBin(string path)
+    {
+        const uint foDelete = 0x0003;
+        const ushort fofSilent = 0x0004;
+        const ushort fofNoConfirmation = 0x0010;
+        const ushort fofAllowUndo = 0x0040;
+        const ushort fofNoErrorUi = 0x0400;
+        var op = new ShFileOpStruct
+        {
+            wFunc = foDelete,
+            pFrom = Path.GetFullPath(path) + "\0\0",
+            fFlags = fofSilent | fofNoConfirmation | fofAllowUndo | fofNoErrorUi
+        };
+        var result = SHFileOperation(ref op);
+        if (result != 0 || op.fAnyOperationsAborted)
+            throw new IOException($"Could not move {Path.GetFileName(path)} to the Recycle Bin (error {result}).");
     }
 }

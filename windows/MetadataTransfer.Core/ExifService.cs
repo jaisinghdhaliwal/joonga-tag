@@ -194,7 +194,7 @@ public sealed class ExifService
         if (rawArgs.Count == 0 || rawArgs.Any(x => !WorkflowRules.ValidWriteOperation(x)))
             throw new InvalidDataException("Only metadata assignments and tag-copy operations are allowed.");
 
-        var args = TagValueSupport.ExpandWriteOperations(rawArgs).ToList();
+        var args = rawArgs;
         var tempFiles = new List<string>();
         try
         {

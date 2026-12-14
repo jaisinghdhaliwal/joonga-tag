@@ -263,7 +263,7 @@ try
 
         var phase1Jpg = Path.Combine(root, "phase1.jpg");
         File.Copy(Path.Combine(AppContext.BaseDirectory, "Fixtures", "sample.jpg"), phase1Jpg);
-        Check((await exif.WriteAsync(phase1Jpg, [
+        Check((await exif.WriteAsync(phase1Jpg, TagValueSupport.ExpandWriteOperations([
             "-XMP-dc:Subject=travel, street, travel",
             "-XMP-dc:Description=Line one\nLine two",
             "-XMP-xmp:Rating=5",
@@ -273,7 +273,7 @@ try
             "-EXIF:GPSLatitudeRef=N",
             "-EXIF:GPSLongitude#=0.1000000",
             "-EXIF:GPSLongitudeRef=W"
-        ], preserveFileModifyDate: true, keepOriginalBackups: false)).Success, "write keywords, multiline description, rating, label, and GPS without backup");
+        ]), preserveFileModifyDate: true, keepOriginalBackups: false)).Success, "write keywords, multiline description, rating, label, and GPS without backup");
         Check(!File.Exists(phase1Jpg + "_original"), "keepOriginalBackups=false omits _original backup");
         var readPhase1 = await exif.ReadAsync(phase1Jpg);
         Check(readPhase1.GetValueOrDefault("XMP-dc:Subject") == "travel, street" &&

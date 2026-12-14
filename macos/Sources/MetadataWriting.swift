@@ -10,7 +10,7 @@ extension Library {
         let preserveDate = preserveFileModifyDate ?? self.preserveFileModifyDate
         let keepBackups = keepOriginalBackups ?? self.keepOriginalBackups
 
-        var expanded = TagValueSupport.expandWriteOperations(operations)
+        var expanded = operations
         var tempFiles = [URL]()
         defer {
             for temp in tempFiles { try? FileManager.default.removeItem(at: temp) }

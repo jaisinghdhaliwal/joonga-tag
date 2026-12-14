@@ -40,7 +40,10 @@ extension Library {
         guard !busy, !mediaLoading, exif != nil, !pendingPaths.isEmpty else { return }
         let changes = pendingPaths.sorted().map { path in
             let fields = drafts[path] ?? [:]
-            let operations = (workflowDrafts[path] ?? []) + fields.keys.sorted().compactMap { key in fields[key].map { "-\(key)=\($0)" } }
+            let fieldOps = TagValueSupport.expandWriteOperations(
+                fields.keys.sorted().compactMap { key in fields[key].map { "-\(key)=\($0)" } }
+            )
+            let operations = (workflowDrafts[path] ?? []) + fieldOps
             return (path, operations, locationDrafts[path])
         }
         busy = true

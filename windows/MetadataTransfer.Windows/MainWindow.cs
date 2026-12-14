@@ -576,7 +576,8 @@ public sealed partial class MainWindow : Window
         if(busy||exif is not ExifService tool)return;
         var changes=PendingPaths.ToDictionary(path=>path,path=>(
             Operations:(workflowDrafts.GetValueOrDefault(path)??[]).Concat(
-                (drafts.GetValueOrDefault(path)??[]).OrderBy(kv=>kv.Key).Select(kv=>$"-{kv.Key}={kv.Value}")).ToArray(),
+                TagValueSupport.ExpandWriteOperations(
+                    (drafts.GetValueOrDefault(path)??[]).OrderBy(kv=>kv.Key).Select(kv=>$"-{kv.Key}={kv.Value}"))).ToArray(),
             Location:locationDrafts.GetValueOrDefault(path)),StringComparer.OrdinalIgnoreCase);
         if(changes.Count==0)return;
         await Batch(changes.Keys.ToArray(),async path=>
