@@ -302,8 +302,10 @@ helpers) live in `macos/Sources/GeoTools.swift` and
     ExifTool `13.64`, strict `codesign` pass), 14 Phase 2 Swift unit +
     ExifTool round-trip checks (KML, NMEA, interpolation, reverse-geocode tag
     mapping, JPEG/MP4 3D GPS & heading, location removal), and 39 Phase 1
-    Swift regression checks. Windows `MetadataTransfer.Tests`, UI smoke test,
-    and CI runs are pending push/verification.
+    Swift regression checks. GitHub Actions CI passed for `b1c6e99` on macOS
+    (run `49339787267`) and Windows (run `49339787251`, covering `win-x64`
+    and `win-arm64` jobs). Interactive desktop GUI QA and native ARM64 runtime
+    verification remain open.
 
 - Implemented Phase 1 of MetaImage/MetaVideo feature parity across macOS and
   Windows while keeping the workspace chrome minimal:
