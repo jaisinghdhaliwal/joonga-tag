@@ -332,7 +332,12 @@ Phase 3 browser, audio, artwork, filter, grid, and comparison helpers live in
     `MediaFilter`, `MetadataComparison`, `ResolvedAddress` door-number overwrite,
     and M4A tag + `-ItemList:CoverArt<=` / `-b -CoverArt` round-trip), plus 14
     Phase 2 and 39 Phase 1 regression checks (66 total Swift checks passing).
-    Windows CI and macOS CI runs are pending push/verification.
+    GitHub Actions **Windows build and tests** passed for `6025faf` (run
+    `49839366666`, covering `win-x64` and `win-arm64` builds, `MetadataTransfer.Tests`,
+    UI `--smoke-test`, and installer verification). GitHub Actions **macOS build**
+    (`49839366731`) remained queued due to GitHub hosted macOS arm64 runner
+    capacity after local macOS verification passed. Interactive desktop GUI QA
+    and native ARM64 hardware runtime QA remain open.
 
 ### Current state (2026-12-14)
 
