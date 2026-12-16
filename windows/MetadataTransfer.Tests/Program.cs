@@ -251,7 +251,7 @@ try
         "MetadataComparison consolidates aliases, overlays drafts, distinguishes read-only vs writable, and filters differences");
 
     Check(new Settings().AutoReverseGeocode, "Settings.AutoReverseGeocode defaults to true");
-    var legacyFav = System.Text.Json.JsonSerializer.Deserialize<FavouriteLocation>("""{"name":"Legacy","latitude":51.5,"longitude":-0.1}""")!;
+    var legacyFav = System.Text.Json.JsonSerializer.Deserialize<FavouriteLocation>("""{"name":"Legacy","latitude":51.5,"longitude":-0.1}""", WorkflowStore.Json)!;
     Check(legacyFav.Name == "Legacy" && legacyFav.ToResolvedAddress() is null,
         "legacy FavouriteLocation JSON deserializes cleanly with null address");
     var customFav = new FavouriteLocation("Studio", 51.5237, -0.1585, "221B Baker Street", "London", "Greater London", "United Kingdom", "gb");
