@@ -35,9 +35,11 @@ public sealed partial class MainWindow
         Add("Remove location", () => RemoveLocation(targets()));
         menu.Items.Add(new Separator());
         Add("Batch find & replace…", async () => await BatchFindReplaceAsync(targets()));
+        var compareFiles = Add("Compare selected files…", async () => await CompareSelectedFilesAsync());
         Add("Strip metadata…", () => StripMetadata(targets()));
         var setArtwork = Add("Set cover artwork…", async () => await StageCoverArtworkAsync(targets(), false));
         var removeArtwork = Add("Remove cover artwork", async () => await StageCoverArtworkAsync(targets(), true));
+        var extractArtwork = Add("Extract cover artwork…", async () => await ExtractCoverArtworkAsync(targets()));
         var colourThumb = new MenuItem { Header = "Colour & thumbnail" };
         var assignIcc = new MenuItem { Header = "Assign ICC profile…" };
         assignIcc.Click += (_, _) => AssignIccProfile(targets());
@@ -82,6 +84,8 @@ public sealed partial class MainWindow
             presets.Items.Clear();
             PopulateSavedWorkflows(presets.Items, targets);
             copyTags.IsEnabled = targets().Length == 1;
+            compareFiles.IsEnabled = CanCompareSelectedFiles();
+            extractArtwork.IsEnabled = targets().Length > 0;
             setArtwork.IsEnabled = removeArtwork.IsEnabled = ArtworkTargets(targets()).Length > 0;
             try { pasteTags.IsEnabled = Clipboard.ContainsData(XmpClipboard); }
             catch (System.Runtime.InteropServices.ExternalException) { pasteTags.IsEnabled = false; }

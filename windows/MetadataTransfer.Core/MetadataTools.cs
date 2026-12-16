@@ -148,6 +148,7 @@ public sealed record TagProfile(string Id, string Name, string[] Tags, bool IsBu
     public const string AllId = "all";
     public const string PhotographyId = "photography";
     public const string VideoId = "video";
+    public const string AudioId = "audio";
     public const string EditorialId = "editorial";
     public const string MinimalId = "minimal";
 
@@ -167,6 +168,11 @@ public sealed record TagProfile(string Id, string Name, string[] Tags, bool IsBu
             "Title", "Description", "Comment", "Genre", "Artist", "Album", "Rating", "Label",
             "GPSCoordinates", "GPSLatitude", "GPSLongitude",
             "VideoFrameRate", "CompressorName", "AvgBitrate", "AudioChannels", "AudioSampleRate", "ColorPrimaries", "TransferCharacteristics"
+        ], true),
+        new(AudioId, "Audio & music", [
+            "FileType", "FileSize", "Duration", "AudioSampleRate", "AudioChannels", "AudioBitrate", "AvgBitrate", "SampleRate", "ChannelMode",
+            "Title", "Artist", "AlbumArtist", "Album", "Composer", "Genre", "Track", "TrackNumber", "DiskNumber", "DiscNumber",
+            "Year", "CreateDate", "DateTimeOriginal", "BPM", "Lyrics", "Comment", "Copyright", "Rating"
         ], true),
         new(EditorialId, "Editorial (IPTC & XMP)", [
             "Title", "Headline", "Description", "Caption-Abstract", "Keywords", "Subject",
@@ -234,7 +240,11 @@ public static class TagCatalog
         new("ItemList:TVSeason", "TV Season", "Video", "Season number"),
         new("ItemList:TVEpisode", "TV Episode", "Video", "Episode number"),
         new("ItemList:TrackNumber", "Track Number", "Audio", "Audio track number"),
+        new("ItemList:DiskNumber", "Disc Number", "Audio", "Audio disc number"),
+        new("ItemList:AlbumArtist", "Album Artist", "Audio", "Primary album artist"),
         new("ItemList:Composer", "Composer", "Audio", "Composer name"),
+        new("ItemList:Lyrics", "Lyrics", "Audio", "Embedded song lyrics"),
+        new("ItemList:ContentRating", "Content Advisory Rating", "Audio", "Explicit / Clean advisory"),
 
         new("EXIF:Make", "Camera Make", "Camera & Lens", "Camera manufacturer"),
         new("EXIF:Model", "Camera Model", "Camera & Lens", "Camera body model"),

@@ -43,6 +43,7 @@ public sealed partial class MainWindow : Window
         Title=App.ProductName;Width=Math.Clamp(settings.Width,1040,2400);Height=Math.Clamp(settings.Height,620,1500);MinWidth=1040;MinHeight=620;ThemeMode=ThemeMode.System;WindowStartupLocation=WindowStartupLocation.CenterScreen;FontFamily=new FontFamily("Segoe UI Variable Text");FontSize=12;
         Icon=System.Windows.Media.Imaging.BitmapFrame.Create(new Uri("pack://application:,,,/Assets/AppIcon.ico"));
         exif=ExifService.Find(settings.ExifTool) is string executable?new(executable):null;
+        Thumbnails.ConfigureExifService(exif);
         var root=new DockPanel();var top=new StackPanel();DockPanel.SetDock(top,Dock.Top);root.Children.Add(top);
         top.Children.Add(CreateHeader());
         top.Children.Add(progress);
@@ -50,7 +51,11 @@ public sealed partial class MainWindow : Window
         saveAll=UI.Button("Save changes",SaveEdits);
         saveAll.SetResourceReference(StyleProperty,"JoongaAccentButtonStyle");
         pendingFiles.Click+=(_,_)=>UI.Results(this,"Files with unsaved changes","Save Changes writes the staged metadata to these files."+Environment.NewLine+string.Join(Environment.NewLine,PendingPaths.OrderBy(path=>path).Select(path=>Path.GetFileName(path))));
-        var right=UI.Horizontal(selectionCount,cancel,pendingFiles,saveAll,copy);DockPanel.SetDock(right,Dock.Right);footer.Children.Add(right);footer.Children.Add(status);DockPanel.SetDock(footer,Dock.Bottom);root.Children.Add(footer);
+        var right=UI.Horizontal(selectionCount,cancel,pendingFiles,saveAll,copy);DockPanel.SetDock(right,Dock.Right);
+        DockPanel.SetDock(mediaBrowserControls, Dock.Left);
+        mediaBrowserControls.Margin = new Thickness(0, 0, 10, 0);
+        footer.Children.Add(mediaBrowserControls);
+        footer.Children.Add(right);footer.Children.Add(status);DockPanel.SetDock(footer,Dock.Bottom);root.Children.Add(footer);
         workspace.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(1,GridUnitType.Star),MinWidth=280});workspace.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(5)});workspace.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(1,GridUnitType.Star),MinWidth=280});workspace.ColumnDefinitions.Add(inspectorDivider);workspace.ColumnDefinitions.Add(inspectorColumn);
         workspace.Children.Add(originals);Grid.SetColumn(exports,2);workspace.Children.Add(exports);Grid.SetColumn(inspector,4);workspace.Children.Add(inspector);
         for(var i=1;i<4;i+=2){var splitter=new GridSplitter{Width=5,HorizontalAlignment=HorizontalAlignment.Stretch,VerticalAlignment=VerticalAlignment.Stretch,Background=Brushes.Transparent,ResizeBehavior=GridResizeBehavior.PreviousAndNext};Grid.SetColumn(splitter,i);workspace.Children.Add(splitter);}
@@ -80,6 +85,11 @@ public sealed partial class MainWindow : Window
         exports.DefaultRequested+=()=>{if(exports.Folder is null){status.Text="Choose a single exports folder first.";return;}settings.DefaultExports=exports.Folder;SaveSettings();status.Text="Default exports folder saved.";};
         exports.ClearDefaultRequested+=()=>{settings.DefaultExports=null;SaveSettings();status.Text="Default exports folder cleared.";};
         inspector.HideRequested=ToggleInspector;inspector.Stage=Stage;inspector.StageKeywordDelta=StageKeywordDelta;
+        inspector.GetExifService=()=>exif;
+        inspector.StagedWorkflowDraftsFor=path=>workflowDrafts.GetValueOrDefault(path)?.ToArray();
+        inspector.ExtractArtworkRequested=async files=>await ExtractCoverArtworkAsync(files);
+        inspector.SetArtworkRequested=async files=>await StageCoverArtworkAsync(files,false);
+        inspector.RemoveArtworkRequested=async files=>await StageCoverArtworkAsync(files,true);
         inspector.AddTagRequested=OpenAddTagDialog;
         inspector.InspectedTagsFor=path=>inspectedDocuments.GetValueOrDefault(path);
         inspector.DraftMapFor=path=>drafts.GetValueOrDefault(path);
@@ -235,8 +245,11 @@ public sealed partial class MainWindow : Window
     {
         var menu = new ContextMenu();
         if(mode!=WorkspaceMode.Transfer)AddAction(menu,"Add folder…",ChooseMediaFolder,!busy);
+        if(mode!=WorkspaceMode.Transfer)AddAction(menu,"Filter files…",ToggleFileFilter,!busy,"Ctrl+F");
+        if(mode!=WorkspaceMode.Transfer)AddAction(menu,mediaViewStyle=="grid"?"View as list":"View as grid",()=>SetMediaViewStyle(mediaViewStyle=="grid"?"list":"grid"),!busy,mediaViewStyle=="grid"?"Ctrl+Alt+1":"Ctrl+Alt+2");
         if(mode!=WorkspaceMode.Transfer)AddAction(menu,"Remove selected files",RemoveSelectedMedia,!busy&&mediaSelection.Count>0,"Delete");
         AddAction(menu,"Clear all files",ClearFiles,clearFiles.IsEnabled);
+        AddAction(menu,"Compare selected files…",async()=>await CompareSelectedFilesAsync(),CanCompareSelectedFiles(),"Ctrl+Alt+C");
         AddAction(menu,"Copy location",CopySelectedLocation,!busy&&SelectedLocation() is not null,"Ctrl+Shift+C");
         AddAction(menu,"Paste location",PasteSelectedLocation,!busy&&exif is not null&&SelectedPaths.Length>0,"Ctrl+Shift+V");
         AddAction(menu,"Remove location",()=>RemoveLocation(SelectedPaths),!busy&&exif is not null&&SelectedPaths.Length>0);
@@ -283,6 +296,21 @@ public sealed partial class MainWindow : Window
                 Navigate(key == Key.OemOpenBrackets ? -1 : 1);
                 e.Handled = true;
             }
+            else if (key == Key.D1 && mode != WorkspaceMode.Transfer)
+            {
+                SetMediaViewStyle("list");
+                e.Handled = true;
+            }
+            else if (key == Key.D2 && mode != WorkspaceMode.Transfer)
+            {
+                SetMediaViewStyle("grid");
+                e.Handled = true;
+            }
+            else if (key == Key.C && CanCompareSelectedFiles())
+            {
+                _ = CompareSelectedFilesAsync();
+                e.Handled = true;
+            }
         }
         else if(modifiers.HasFlag(ModifierKeys.Control))
         {
@@ -291,6 +319,7 @@ public sealed partial class MainWindow : Window
                 if(e.Key==Key.C)CopySelectedLocation();else PasteSelectedLocation();
                 e.Handled=true;
             }
+            else if(e.Key==Key.F && mode != WorkspaceMode.Transfer){ToggleFileFilter();e.Handled=true;}
             else if(e.Key==Key.N){OpenWorkflows(true);e.Handled=true;}
             else if(e.Key==Key.S){SaveEdits();e.Handled=true;}
             else if(e.Key==Key.I){ToggleInspector();e.Handled=true;}
@@ -325,6 +354,7 @@ public sealed partial class MainWindow : Window
     {
         settings.ExifTool = executable;
         exif = ExifService.Find(executable) is string path ? new ExifService(path) : null;
+        Thumbnails.ConfigureExifService(exif);
         SaveSettings();
         status.Text = exif is null ? "ExifTool is unavailable." : "ExifTool configured.";
         UpdateControls();

@@ -221,8 +221,14 @@ extension Library {
             : "Selected files have no GPS coordinates."
     }
 
-    private static func address(from placemark: CLPlacemark) -> ResolvedAddress {
-        let sub = placemark.subLocality ?? placemark.thoroughfare ?? placemark.name ?? ""
+    static func address(from placemark: CLPlacemark) -> ResolvedAddress {
+        let streetAddress = [placemark.subThoroughfare, placemark.thoroughfare]
+            .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
+        let sub = !streetAddress.isEmpty
+            ? streetAddress
+            : (placemark.subLocality ?? placemark.name ?? "")
         let city = placemark.locality ?? placemark.subAdministrativeArea ?? ""
         let state = placemark.administrativeArea ?? ""
         let country = placemark.country ?? ""
@@ -492,5 +498,161 @@ extension Library {
         }
         drafts = pending
         message = "Staged altitude/heading for \(urls.count) \(urls.count == 1 ? "file" : "files")."
+    }
+}
+
+struct FavouriteLocationSheet: View {
+    @ObservedObject var library: Library
+    let point: MapCoordinate
+    let existing: FavouriteLocation?
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.joongaAccent) private var accent
+
+    @State private var name: String
+    @State private var subLocation: String
+    @State private var city: String
+    @State private var stateName: String
+    @State private var country: String
+    @State private var countryCode: String
+    @State private var lookingUp = false
+
+    init(library: Library, point: MapCoordinate, existing: FavouriteLocation? = nil) {
+        self.library = library
+        self.point = existing?.point ?? point
+        self.existing = existing
+        _name = State(initialValue: existing?.name ?? "")
+        _subLocation = State(initialValue: existing?.subLocation ?? "")
+        _city = State(initialValue: existing?.city ?? "")
+        _stateName = State(initialValue: existing?.state ?? "")
+        _country = State(initialValue: existing?.country ?? "")
+        _countryCode = State(initialValue: existing?.countryCode ?? "")
+    }
+
+    private var hasAnyAddress: Bool {
+        ![subLocation, city, stateName, country, countryCode]
+            .allSatisfy { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    }
+
+    private var canSave: Bool {
+        !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(existing == nil ? "Save Favourite Location" : "Edit Favourite Location")
+                        .font(.title3.weight(.semibold))
+                    Text(point.text)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
+                }
+                Spacer()
+                if lookingUp {
+                    HStack(spacing: 6) {
+                        ProgressView().controlSize(.small)
+                        Text("Looking up address…")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+
+            Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 8) {
+                GridRow {
+                    Text("Name").font(.caption).foregroundStyle(.secondary).frame(width: 110, alignment: .trailing)
+                    TextField("e.g. Home or Studio", text: $name).textFieldStyle(.roundedBorder)
+                }
+                GridRow {
+                    Text("Street / Sub-location").font(.caption).foregroundStyle(.secondary).frame(width: 110, alignment: .trailing)
+                    TextField("Door number & street", text: $subLocation).textFieldStyle(.roundedBorder)
+                }
+                GridRow {
+                    Text("City").font(.caption).foregroundStyle(.secondary).frame(width: 110, alignment: .trailing)
+                    TextField("City", text: $city).textFieldStyle(.roundedBorder)
+                }
+                GridRow {
+                    Text("State / Region").font(.caption).foregroundStyle(.secondary).frame(width: 110, alignment: .trailing)
+                    TextField("State, province, or county", text: $stateName).textFieldStyle(.roundedBorder)
+                }
+                GridRow {
+                    Text("Country").font(.caption).foregroundStyle(.secondary).frame(width: 110, alignment: .trailing)
+                    HStack(spacing: 8) {
+                        TextField("Country", text: $country).textFieldStyle(.roundedBorder)
+                        TextField("Code", text: $countryCode).textFieldStyle(.roundedBorder)
+                            .frame(width: 64)
+                            .help("ISO country code (e.g. GB, US)")
+                    }
+                }
+            }
+
+            Text("When saved, applying this favourite writes its address fields as well as its coordinates.")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+
+            HStack {
+                Button("Auto-fill Address") { lookupAddress(force: true) }
+                    .disabled(lookingUp)
+                Button("Clear Address") {
+                    subLocation = ""
+                    city = ""
+                    stateName = ""
+                    country = ""
+                    countryCode = ""
+                }
+                .disabled(!hasAnyAddress)
+                Spacer()
+                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Save") { save() }
+                    .buttonStyle(.borderedProminent)
+                    .tint(accent.tint)
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(!canSave)
+            }
+        }
+        .padding(20)
+        .frame(width: 460)
+        .onAppear {
+            if existing == nil && !hasAnyAddress {
+                lookupAddress(force: false)
+            }
+        }
+    }
+
+    private func lookupAddress(force: Bool) {
+        lookingUp = true
+        let loc = CLLocation(latitude: point.latitude, longitude: point.longitude)
+        Task { @MainActor in
+            defer { lookingUp = false }
+            let geocoder = CLGeocoder()
+            guard let placemarks = try? await geocoder.reverseGeocodeLocation(loc),
+                  let first = placemarks.first else { return }
+            let resolved = Library.address(from: first)
+            if force || subLocation.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { subLocation = resolved.subLocation }
+            if force || city.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { city = resolved.city }
+            if force || stateName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { stateName = resolved.state }
+            if force || country.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { country = resolved.country }
+            if force || countryCode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { countryCode = resolved.countryCode }
+        }
+    }
+
+    private func save() {
+        func trimmedOrNil(_ s: String) -> String? {
+            let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
+            return t.isEmpty ? nil : t
+        }
+        let favourite = FavouriteLocation(
+            id: existing?.id ?? UUID(),
+            name: name.trimmingCharacters(in: .whitespacesAndNewlines),
+            point: point,
+            subLocation: trimmedOrNil(subLocation),
+            city: trimmedOrNil(city),
+            state: trimmedOrNil(stateName),
+            country: trimmedOrNil(country),
+            countryCode: trimmedOrNil(countryCode)?.uppercased()
+        )
+        library.saveFavouriteLocation(favourite, replacingID: existing?.id)
+        dismiss()
     }
 }

@@ -40,12 +40,28 @@ struct FavouriteToolbar: View {
                                 VStack(spacing: 2) {
                                     ForEach(library.favouriteLocations) { favourite in
                                         HStack(spacing: 4) {
-                                            Button(favourite.name) {
+                                            Button {
                                                 library.focusMapPoint(favourite.point)
                                                 showing = false
+                                            } label: {
+                                                VStack(alignment: .leading, spacing: 1) {
+                                                    Text(favourite.name)
+                                                    if !favourite.addressSummary.isEmpty {
+                                                        Text(favourite.addressSummary)
+                                                            .font(.system(size: 10))
+                                                            .foregroundStyle(.secondary)
+                                                            .lineLimit(1)
+                                                    }
+                                                }
                                             }.buttonStyle(FavouriteHighlight())
                                             Button {
-                                                library.stageLocation(favourite.point, targets: library.selectedTargets)
+                                                showing = false
+                                                library.editingFavourite = favourite
+                                            } label: { Image(systemName: "pencil") }
+                                            .help("Edit address details")
+                                            .accessibilityLabel("Edit \(favourite.name)")
+                                            Button {
+                                                library.stageLocation(favourite.point, targets: library.selectedTargets, addressOverride: favourite.resolvedAddress)
                                                 library.focusMapPoint(favourite.point)
                                                 showing = false
                                             } label: { Image(systemName: "mappin") }
@@ -60,9 +76,9 @@ struct FavouriteToolbar: View {
                                         }
                                     }
                                 }
-                            }.frame(height: CGFloat(min(7, library.favouriteLocations.count)) * 32)
+                            }.frame(height: CGFloat(min(7, library.favouriteLocations.count)) * 38)
                         }
-                    }.frame(width: 260).padding(10)
+                    }.frame(width: 290).padding(10)
                 }
         }
         .buttonStyle(.borderless)

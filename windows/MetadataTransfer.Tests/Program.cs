@@ -192,6 +192,76 @@ try
         GeoLocationTools.ParseHeading(new Dictionary<string, string> { ["EXIF:GPSImgDirection"] = "365.5" }) == 5.5 &&
         GeoLocationTools.RemoveLocationOperations.All(WorkflowRules.Valid),
         "altitude below sea level, heading normalization, and GPS removal operations validate");
+
+    Check(Matching.Kind("track.mp3") == "audio" &&
+        Matching.Kind("track.flac") == "audio" &&
+        Matching.Kind("track.m4a") == "audio" &&
+        Matching.Kind("track.wav") == "audio" &&
+        MediaSupport.IsReadOnlyAudioExtension(".mp3") &&
+        MediaSupport.IsReadOnlyAudioExtension("flac") &&
+        !MediaSupport.IsReadOnlyAudioExtension(".m4a") &&
+        MediaSupport.IsArtworkWritableExtension(".m4a") &&
+        MediaSupport.IsArtworkWritableExtension(".mp4") &&
+        MediaSupport.IsRawExtension(".arw") &&
+        !MediaSupport.IsRawExtension(".jpg"),
+        "MediaSupport classifies audio, artwork-writable, and RAW extensions");
+
+    Check(MediaSupport.DetectImageFormat([0xFF, 0xD8, 0xFF, 0xE0]) == "jpg" &&
+        MediaSupport.DetectImageFormat([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]) == "png" &&
+        MediaSupport.DetectImageFormat([0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0, 0x57, 0x45, 0x42, 0x50]) == "webp" &&
+        MediaSupport.DetectImageFormat([0x49, 0x49, 0x2A, 0x00]) == "tif" &&
+        MediaSupport.DetectImageFormat([0x00, 0x01, 0x02, 0x03]) == null,
+        "MediaSupport detects JPEG, PNG, WebP, and TIFF magic bytes");
+
+    var filterAll = new MediaFilter("Sony", MediaKindFilter.Photos, MediaGpsFilter.Geotagged, true);
+    Check(filterAll.IsActive &&
+        filterAll.Matches("DSC001.ARW", "/photos", "image", true, true, ["Sony", "ILCE-7C"]) &&
+        !filterAll.Matches("DSC001.ARW", "/photos", "video", true, true, ["Sony"]) &&
+        !filterAll.Matches("DSC001.ARW", "/photos", "image", false, true, ["Sony"]) &&
+        !filterAll.Matches("DSC001.ARW", "/photos", "image", true, false, ["Sony"]) &&
+        !filterAll.Matches("DSC001.ARW", "/photos", "image", true, true, ["Canon"]),
+        "MediaFilter matches text, kind, GPS state, and pending flags");
+
+    var leftCmp = new Dictionary<string, string>
+    {
+        ["EXIF:Make"] = "Sony",
+        ["XMP-dc:Title"] = "Left Title",
+        ["System:FileSize"] = "100 kB",
+        ["Composite:Aperture"] = "2.8"
+    };
+    var rightCmp = new Dictionary<string, string>
+    {
+        ["IFD0:Make"] = "Sony",
+        ["XMP-dc:Title"] = "Right Title",
+        ["System:FileSize"] = "200 kB",
+        ["Composite:Aperture"] = "4.0"
+    };
+    var cmpRows = MetadataComparison.Compare(leftCmp, rightCmp,
+        new Dictionary<string, string> { ["XMP-dc:Title"] = "Matched Draft" },
+        new Dictionary<string, string> { ["XMP-dc:Title"] = "Matched Draft" });
+    var makeRow = cmpRows.First(r => r.Tag == "Make");
+    var titleRow = cmpRows.First(r => r.Tag == "XMP-dc:Title");
+    var sizeRow = cmpRows.First(r => r.Tag == "System:FileSize");
+    var apertureRow = cmpRows.First(r => r.Tag == "Composite:Aperture");
+    Check(!makeRow.IsDifferent &&
+        !titleRow.IsDifferent && titleRow.LeftValue == "Matched Draft" &&
+        sizeRow.IsDifferent && sizeRow.WriteTag is null &&
+        apertureRow.IsDifferent && apertureRow.WriteTag == "FNumber" &&
+        MetadataComparison.Filter(cmpRows, true, "size").Length == 1,
+        "MetadataComparison consolidates aliases, overlays drafts, distinguishes read-only vs writable, and filters differences");
+
+    Check(new Settings().AutoReverseGeocode, "Settings.AutoReverseGeocode defaults to true");
+    var legacyFav = System.Text.Json.JsonSerializer.Deserialize<FavouriteLocation>("""{"name":"Legacy","latitude":51.5,"longitude":-0.1}""")!;
+    Check(legacyFav.Name == "Legacy" && legacyFav.ToResolvedAddress() is null,
+        "legacy FavouriteLocation JSON deserializes cleanly with null address");
+    var customFav = new FavouriteLocation("Studio", 51.5237, -0.1585, "221B Baker Street", "London", "Greater London", "United Kingdom", "gb");
+    var favAddr = customFav.ToResolvedAddress();
+    var favEdits = favAddr!.StagedEdits(isVideo: false, new Dictionary<string, string> { ["IPTC:Sub-location"] = "219 Baker Street" }, overwriteExisting: true);
+    Check(favEdits.GetValueOrDefault("XMP-iptcCore:Location") == "221B Baker Street" &&
+        favEdits.GetValueOrDefault("IPTC:Sub-location") == "221B Baker Street" &&
+        favEdits.GetValueOrDefault("XMP-iptcCore:CountryCode") == "GB",
+        "FavouriteLocation address override applies edited door number and uppercase country code");
+
     var executable=args.FirstOrDefault()??ExifService.Find(null);
     if(executable is not null)
     {
@@ -371,6 +441,33 @@ try
             Math.Abs((GeoLocationTools.ParseAltitude(readGeoMp4) ?? 0) - 120.0) < 0.05 &&
             Math.Abs((GeoLocationTools.ParseHeading(readGeoMp4) ?? 0) - 90.0) < 0.05,
             "MP4 3D GPSCoordinates, altitude, and heading round-trip cleanly");
+
+        var audioM4a = Path.Combine(root, "track.m4a");
+        File.Copy(Path.Combine(AppContext.BaseDirectory, "Fixtures", "sample.mp4"), audioM4a);
+        var artJpg = Path.Combine(AppContext.BaseDirectory, "Fixtures", "sample.jpg");
+        Check((await exif.WriteAsync(audioM4a, [
+            "-ItemList:Title=Field Recording",
+            "-ItemList:Artist=Joonga",
+            "-ItemList:Album=Phase Three",
+            "-ItemList:CoverArt<=" + artJpg
+        ], preserveFileModifyDate: true, keepOriginalBackups: false)).Success,
+            "write audio tags and cover artwork to M4A");
+        var readM4a = await exif.ReadAsync(audioM4a);
+        Check(Matching.Kind(audioM4a) == "audio" &&
+            readM4a.GetValueOrDefault("ItemList:Title") == "Field Recording" &&
+            readM4a.GetValueOrDefault("ItemList:Artist") == "Joonga" &&
+            readM4a.GetValueOrDefault("ItemList:Album") == "Phase Three" &&
+            MediaSupport.HasEmbeddedArtworkTag(readM4a),
+            "M4A audio metadata and CoverArt tag readback succeed");
+        var extractedArt = await exif.ExtractEmbeddedPreviewAsync(audioM4a, MediaSupport.ArtworkTags("m4a"));
+        Check(extractedArt is { Format: "jpg" } && extractedArt.Value.Data.Length > 100,
+            "extract embedded JPEG cover artwork bytes via ExifService");
+        Check((await exif.WriteAsync(audioM4a, ["-ItemList:CoverArt="], preserveFileModifyDate: true, keepOriginalBackups: false)).Success,
+            "remove M4A cover artwork");
+        var afterRemoveArt = await exif.ReadAsync(audioM4a);
+        Check(!MediaSupport.HasEmbeddedArtworkTag(afterRemoveArt) &&
+            afterRemoveArt.GetValueOrDefault("ItemList:Title") == "Field Recording",
+            "removing M4A cover artwork clears CoverArt while keeping Title");
     }
     else Console.WriteLine("SKIP ExifTool integration: pass the executable path to enable it.");
     Console.WriteLine($"{passed} checks passed.");

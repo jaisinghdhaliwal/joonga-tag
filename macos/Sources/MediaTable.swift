@@ -116,6 +116,7 @@ struct MediaTable: NSViewRepresentable {
         private var columnsDirty = false
         private var lastItemsVersion = -1
         private var lastPendingVersion = -1
+        private var lastFilterVersion = -1
         private var lastSortKey = ""
         private var lastSortAscending = true
         private var lastAccentUsesBrand: Bool?
@@ -221,13 +222,15 @@ struct MediaTable: NSViewRepresentable {
             let sortAscending = sort?.ascending ?? true
             let itemsVersion = library.mediaItemsVersion
             let pendingVersion = library.pendingVersion
+            let filterVersion = library.mediaFilterVersion
             let needsDataUpdate = modeChanged || columnsDirty || lastItemsVersion != itemsVersion ||
-                lastPendingVersion != pendingVersion || lastSortKey != sortKey || lastSortAscending != sortAscending
+                lastPendingVersion != pendingVersion || lastFilterVersion != filterVersion ||
+                lastSortKey != sortKey || lastSortAscending != sortAscending
 
             updating = true
             if needsDataUpdate {
                 let field = Column(rawValue: sortKey) ?? .file
-                rows = library.mediaItems.sorted { left, right in
+                rows = library.filteredMediaItems.sorted { left, right in
                     let result = compare(left, right, by: field)
                     if result == .orderedSame { return left.id.localizedStandardCompare(right.id) == .orderedAscending }
                     return !sortAscending ? result == .orderedDescending : result == .orderedAscending
@@ -244,6 +247,7 @@ struct MediaTable: NSViewRepresentable {
                 }
                 lastItemsVersion = itemsVersion
                 lastPendingVersion = pendingVersion
+                lastFilterVersion = filterVersion
                 lastSortKey = sortKey
                 lastSortAscending = sortAscending
                 columnsDirty = false
@@ -337,11 +341,16 @@ struct MediaTable: NSViewRepresentable {
                 ("Reveal in Finder", #selector(revealSelection)),
                 ("Copy Paths", #selector(copySelectionPaths)),
                 ("Copy Filenames", #selector(copySelectionNames)),
+                ("Compare Selected Files…", #selector(compareSelectedSelection)),
                 ("Stage Preset…", #selector(stageWorkflow)),
             ] {
                 let item = menu.addItem(withTitle: title, action: action, keyEquivalent: "")
                 item.target = self
-                item.isEnabled = !library.busy
+                if action == #selector(compareSelectedSelection) {
+                    item.isEnabled = !library.busy && !library.mediaLoading && library.exif != nil && library.canCompareSelectedFiles
+                } else {
+                    item.isEnabled = !library.busy
+                }
             }
             menu.addItem(.separator())
             let root = menu.addItem(withTitle: "Metadata", action: nil, keyEquivalent: "")
@@ -374,6 +383,7 @@ struct MediaTable: NSViewRepresentable {
                 ("Strip Metadata…", #selector(stripMetadataSelection), true),
                 ("Set Cover Artwork…", #selector(stageCoverSelection), !library.artworkTargets(library.selectedTargets).isEmpty),
                 ("Remove Cover Artwork", #selector(removeCoverSelection), !library.artworkTargets(library.selectedTargets).isEmpty),
+                ("Extract Cover Artwork…", #selector(extractCoverSelection), true),
                 ("Copy XMP Tags", #selector(copyXMPSelection), library.selectedTargets.count == 1),
                 ("Stage Copied XMP Tags", #selector(pasteXMPSelection), library.canPasteXMP),
                 ("Stage Tags from XMP Sidecar…", #selector(importSidecarSelection), true),
@@ -518,6 +528,8 @@ struct MediaTable: NSViewRepresentable {
         @objc private func removeThumbsSelection() { library.removeEmbeddedThumbnails(for: library.selectedTargets) }
         @objc private func stageCoverSelection() { library.stageCoverArtwork(for: library.selectedTargets) }
         @objc private func removeCoverSelection() { library.removeCoverArtwork(for: library.selectedTargets) }
+        @objc private func extractCoverSelection() { library.extractCoverArtwork(for: library.selectedTargets) }
+        @objc private func compareSelectedSelection() { library.compareSelectedFiles() }
         @objc private func stageWorkflow() { library.showWorkflows = true }
         @objc private func stageSavedPreset(_ item: NSMenuItem) {
             guard let id = item.representedObject as? String,

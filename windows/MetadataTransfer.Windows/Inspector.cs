@@ -22,13 +22,21 @@ internal sealed class Inspector : DockPanel
     private readonly StackPanel editingControls=new();
     private readonly TextBlock count=UI.Muted("");
     private readonly TextBlock pendingLocation=UI.Muted("");
+    private readonly Border readOnlyAudioBanner = new();
+    private readonly Border artworkCard = new();
+    private readonly Image artworkImage = new() { Width = 48, Height = 48, Stretch = Stretch.UniformToFill };
+    private readonly TextBlock artworkStatus = UI.Muted("", 10.5);
+    private readonly Button artworkExtractBtn, artworkSetBtn, artworkRemoveBtn;
     private readonly HashSet<string> collapsed=["Other Metadata"];
     private MetadataField[] fields=[];private GeoPoint[] locations=[];private string[] paths=[];
-    private bool locked, reading, canCompare, workspaceEditing;
+    private bool locked, reading, canCompare, workspaceEditing, isReadOnlyAudio;
     private readonly Button close;
-    private int pending, imageVersion;
+    private int pending, imageVersion, artworkVersion;
     private string? thumbnailPath, readMessage;
     private bool showAdvancedDates;
+    public Func<ExifService?>? GetExifService;
+    public Func<string, string[]?>? StagedWorkflowDraftsFor;
+    public Action<string[]>? ExtractArtworkRequested, SetArtworkRequested, RemoveArtworkRequested;
     public Action<string,string>? Stage;
     public Action<string,string[],string[]>? StageKeywordDelta;
     public Action? AddTagRequested;
@@ -71,6 +79,51 @@ internal sealed class Inspector : DockPanel
         var scroll=new ScrollViewer{Content=content,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled};Children.Add(scroll);
         image.Visibility = Visibility.Collapsed;
         content.Children.Add(image);content.Children.Add(title);description.Margin=new Thickness(0,6,0,14);content.Children.Add(description);
+
+        readOnlyAudioBanner.CornerRadius = new CornerRadius(7);
+        readOnlyAudioBanner.Padding = new Thickness(10, 7, 10, 7);
+        readOnlyAudioBanner.Margin = new Thickness(0, 0, 0, 12);
+        readOnlyAudioBanner.BorderThickness = new Thickness(1);
+        readOnlyAudioBanner.BorderBrush = UI.Subtle;
+        readOnlyAudioBanner.Background = new SolidColorBrush(Color.FromArgb(20, 128, 128, 128));
+        var roText = UI.Muted("Tags for this audio format are read-only; M4A/M4B files are directly editable.", 10.5);
+        roText.TextWrapping = TextWrapping.Wrap;
+        readOnlyAudioBanner.Child = roText;
+        readOnlyAudioBanner.Visibility = Visibility.Collapsed;
+        content.Children.Add(readOnlyAudioBanner);
+
+        artworkExtractBtn = UI.Button("Extract…", () => { if (paths.Length == 1) ExtractArtworkRequested?.Invoke(paths); });
+        artworkSetBtn = UI.Button("Set…", () => { if (paths.Length == 1) SetArtworkRequested?.Invoke(paths); });
+        artworkRemoveBtn = UI.Button("Remove", () => { if (paths.Length == 1) RemoveArtworkRequested?.Invoke(paths); });
+        artworkExtractBtn.Padding = artworkSetBtn.Padding = artworkRemoveBtn.Padding = new Thickness(8, 3, 8, 3);
+        artworkCard.CornerRadius = new CornerRadius(8);
+        artworkCard.Padding = new Thickness(10);
+        artworkCard.Margin = new Thickness(0, 0, 0, 14);
+        artworkCard.BorderThickness = new Thickness(1);
+        artworkCard.BorderBrush = UI.Subtle;
+        artworkCard.Background = new SolidColorBrush(Color.FromArgb(18, 128, 128, 128));
+        var artBorder = new Border
+        {
+            Width = 48, Height = 48, CornerRadius = new CornerRadius(6), ClipToBounds = true,
+            BorderThickness = new Thickness(1), BorderBrush = UI.Subtle, Margin = new Thickness(0, 0, 10, 0),
+            Child = artworkImage
+        };
+        var artText = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+        artText.Children.Add(UI.Text("Cover Artwork", 11.5, true));
+        artworkStatus.TextWrapping = TextWrapping.Wrap;
+        artText.Children.Add(artworkStatus);
+        var artTop = new DockPanel { Margin = new Thickness(0, 0, 0, 8) };
+        DockPanel.SetDock(artBorder, Dock.Left);
+        artTop.Children.Add(artBorder);
+        artTop.Children.Add(artText);
+        var artButtons = UI.Horizontal(artworkExtractBtn, artworkSetBtn, artworkRemoveBtn);
+        var artLayout = new StackPanel();
+        artLayout.Children.Add(artTop);
+        artLayout.Children.Add(artButtons);
+        artworkCard.Child = artLayout;
+        artworkCard.Visibility = Visibility.Collapsed;
+        content.Children.Add(artworkCard);
+
         content.Children.Add(metadataControls);
         metadataControls.Children.Add(UI.Muted("Search metadata"));search.Margin=new Thickness(0,4,0,6);
         metadataControls.Children.Add(search);
@@ -86,7 +139,7 @@ internal sealed class Inspector : DockPanel
         edit.Checked+=(_,_)=>Render();edit.Unchecked+=(_,_)=>Render();search.TextChanged+=(_,_)=>Render();differences.Checked+=(_,_)=>Render();differences.Unchecked+=(_,_)=>Render();Render();
     }
     internal void EnableEditing()=>edit.IsChecked=true;
-    public bool Editing => workspaceEditing || edit.IsChecked==true;
+    public bool Editing => (workspaceEditing || edit.IsChecked==true) && !isReadOnlyAudio;
     public void SetWorkspaceEditing(bool enabled)
     {
         workspaceEditing=enabled;
@@ -118,10 +171,14 @@ internal sealed class Inspector : DockPanel
     private void UpdateControls()
     {
         bool available = !locked && !reading && readMessage is null && paths.Length > 0;
-        search.IsEnabled = edit.IsEnabled = editingControls.IsEnabled = addTag.IsEnabled = available;
+        search.IsEnabled = available;
+        edit.IsEnabled = available && !isReadOnlyAudio;
+        editingControls.IsEnabled = available && !isReadOnlyAudio;
+        addTag.IsEnabled = available && !isReadOnlyAudio;
         profileButton.IsEnabled = !locked && !reading;
         differences.IsEnabled = available && canCompare && !Editing;
-        save.IsEnabled = revert.IsEnabled = available && pending > 0;
+        save.IsEnabled = revert.IsEnabled = available && !isReadOnlyAudio && pending > 0;
+        artworkExtractBtn.IsEnabled = artworkSetBtn.IsEnabled = artworkRemoveBtn.IsEnabled = !locked && !reading && GetExifService?.Invoke() is not null;
     }
 
     private void OpenProfileMenu()
@@ -165,11 +222,97 @@ internal sealed class Inspector : DockPanel
     public Task SetSelection(string[] selected, string side)
     {
         paths=selected;fields=[];locations=[];canCompare=false;
+        isReadOnlyAudio = paths.Length > 0 && paths.All(p => MediaSupport.IsReadOnlyAudioExtension(Path.GetExtension(p)));
         reading=paths.Length>0;readMessage=null;
         title.Text=paths.Length==0?"No selection":paths.Length==1?Path.GetFileName(paths[0]):$"{paths.Length} files selected";
         description.Text=paths.Length==0?"Select a file to preview its metadata.":paths.Length==1?paths[0]:$"Selected {side.ToLowerInvariant()}";
         description.ToolTip=string.Join(Environment.NewLine,paths);Render();
+        _ = UpdateArtworkCardAsync();
         return SetThumbnail(paths.Length==1?paths[0]:null);
+    }
+
+    private async Task UpdateArtworkCardAsync()
+    {
+        var single = paths.Length == 1 ? paths[0] : null;
+        if (single is null)
+        {
+            artworkVersion++;
+            artworkImage.Source = null;
+            artworkCard.Visibility = Visibility.Collapsed;
+            return;
+        }
+        var ext = Path.GetExtension(single);
+        var tags = InspectedTagsFor?.Invoke(single);
+        var stagedOp = StagedWorkflowDraftsFor?.Invoke(single)?.LastOrDefault(op =>
+            op.StartsWith("-ItemList:CoverArt=", StringComparison.OrdinalIgnoreCase) ||
+            op.StartsWith("-ItemList:CoverArt<=", StringComparison.OrdinalIgnoreCase));
+        var hasTag = tags is not null && MediaSupport.HasEmbeddedArtworkTag(tags);
+        var writable = MediaSupport.IsArtworkWritableExtension(ext);
+        if (!hasTag && !writable && stagedOp is null)
+        {
+            artworkVersion++;
+            artworkImage.Source = null;
+            artworkCard.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        artworkCard.Visibility = Visibility.Visible;
+        artworkSetBtn.Visibility = Editing && writable ? Visibility.Visible : Visibility.Collapsed;
+        var version = ++artworkVersion;
+
+        if (stagedOp is not null)
+        {
+            if (stagedOp.Equals("-ItemList:CoverArt=", StringComparison.OrdinalIgnoreCase))
+            {
+                artworkImage.Source = null;
+                UI.SetStatusText(artworkStatus, "Removal staged · Save Changes to apply", UI.Orange);
+                artworkExtractBtn.Visibility = Visibility.Collapsed;
+                artworkSetBtn.Content = "Set…";
+                artworkRemoveBtn.Visibility = Visibility.Collapsed;
+                return;
+            }
+            if (stagedOp.StartsWith("-ItemList:CoverArt<=", StringComparison.OrdinalIgnoreCase))
+            {
+                var src = stagedOp["-ItemList:CoverArt<=".Length..];
+                if (File.Exists(src))
+                {
+                    var bytes = await File.ReadAllBytesAsync(src);
+                    if (version != artworkVersion) return;
+                    artworkImage.Source = Thumbnails.DecodeBytes(bytes, 160);
+                    UI.SetStatusText(artworkStatus, "Staged: " + Path.GetFileName(src), UI.Orange);
+                    artworkExtractBtn.Visibility = Visibility.Collapsed;
+                    artworkSetBtn.Content = "Replace…";
+                    artworkRemoveBtn.Visibility = Editing && writable ? Visibility.Visible : Visibility.Collapsed;
+                    return;
+                }
+            }
+        }
+
+        artworkImage.Source = null;
+        UI.SetStatusText(artworkStatus, hasTag ? "Loading artwork…" : "No embedded artwork", null);
+        artworkExtractBtn.Visibility = Visibility.Collapsed;
+        artworkSetBtn.Content = hasTag ? "Replace…" : "Set…";
+        artworkRemoveBtn.Visibility = Editing && writable && hasTag ? Visibility.Visible : Visibility.Collapsed;
+
+        var tool = GetExifService?.Invoke();
+        if (!hasTag || tool is null) return;
+        var extracted = await tool.ExtractEmbeddedPreviewAsync(single, MediaSupport.ArtworkTags(ext));
+        if (version != artworkVersion) return;
+        if (extracted is { } found && Thumbnails.DecodeBytes(found.Data, 160) is { } rendered)
+        {
+            artworkImage.Source = rendered;
+            var sizeText = rendered is System.Windows.Media.Imaging.BitmapSource bmp
+                ? $"{found.Format.ToUpperInvariant()} · {bmp.PixelWidth} × {bmp.PixelHeight}"
+                : found.Format.ToUpperInvariant();
+            UI.SetStatusText(artworkStatus, sizeText, null);
+            artworkExtractBtn.Visibility = Visibility.Visible;
+            artworkSetBtn.Content = "Replace…";
+            artworkRemoveBtn.Visibility = Editing && writable ? Visibility.Visible : Visibility.Collapsed;
+        }
+        else
+        {
+            UI.SetStatusText(artworkStatus, "No embedded artwork", null);
+        }
     }
 
     public GeoPoint? LocationFor(string path) => locations.FirstOrDefault(point=>point.Path.Equals(path,StringComparison.OrdinalIgnoreCase));
@@ -191,10 +334,16 @@ internal sealed class Inspector : DockPanel
     {
         fields=values;locations=pins;canCompare=compare;reading=false;readMessage=error;
         Render();
+        _ = UpdateArtworkCardAsync();
     }
-    public void RefreshFields()=>Render();
+    public void RefreshFields()
+    {
+        Render();
+        _ = UpdateArtworkCardAsync();
+    }
     private void Render()
     {
+        readOnlyAudioBanner.Visibility = isReadOnlyAudio && paths.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         metadataControls.Visibility=paths.Length>0?Visibility.Visible:Visibility.Collapsed;
         editingControls.Visibility=Editing&&paths.Length>0&&!reading&&readMessage is null?Visibility.Visible:Visibility.Collapsed;
         UpdateControls();

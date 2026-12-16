@@ -20,10 +20,24 @@ final class Library: ObservableObject {
  var onModeChanged: ((WorkspaceMode) -> Void)?
  var mediaItemsVersion = 0
  var pendingVersion = 0
+ var mediaFilterVersion = 0
  @Published var mediaItems = [MediaItem]() { didSet { mediaItemsVersion += 1 } }
  @Published var mediaSelection = Set<String>() { didSet { if mode != .transfer && oldValue != mediaSelection { inspect() } } }
  @Published var mediaLoading = false
  @Published var loadingProgress: Double? = nil
+ @Published var mediaFilter = MediaFilter() { didSet { mediaFilterVersion += 1 } }
+ @Published var showFileFilter = false
+ @Published var focusFilterTrigger = UUID()
+ @Published var mediaViewStyle: MediaViewStyle = MediaViewStyle(rawValue: JoongaTagStorage.string(forKey: "MediaViewStyle") ?? "") ?? .list {
+  didSet { JoongaTagStorage.set(mediaViewStyle.rawValue, forKey: "MediaViewStyle") }
+ }
+ @Published var mediaGridZoom: Double = {
+  let value = (JoongaTagStorage.object(forKey: "MediaGridZoom") as? NSNumber)?.doubleValue ?? 140
+  return min(max(value, 100), 220)
+ }() {
+  didSet { JoongaTagStorage.set(mediaGridZoom, forKey: "MediaGridZoom") }
+ }
+ @Published var comparePair: CompareFilesPair? = nil
  var displayedMediaOrder: [String] = []
  @Published var locationDrafts = [String: MapCoordinate]() { didSet { pendingVersion += 1 } }
  @Published var removedLocationPaths = Set<String>() { didSet { pendingVersion += 1 } }
@@ -50,7 +64,7 @@ final class Library: ObservableObject {
  @Published var editing = true
  @Published var preserveFileModifyDate = JoongaTagStorage.bool(forKey: "PreserveFileModifyDate", default: true)
  @Published var keepOriginalBackups = JoongaTagStorage.bool(forKey: "KeepOriginalBackups", default: true)
- @Published var autoReverseGeocode = JoongaTagStorage.bool(forKey: "AutoReverseGeocode", default: false) {
+ @Published var autoReverseGeocode = JoongaTagStorage.bool(forKey: "AutoReverseGeocode", default: true) {
   didSet { JoongaTagStorage.set(autoReverseGeocode, forKey: "AutoReverseGeocode") }
  }
  @Published var activeTagProfileID = JoongaTagStorage.string(forKey: "ActiveTagProfile") ?? TagProfile.allID
@@ -67,6 +81,7 @@ final class Library: ObservableObject {
  @Published var lastMapPoint: MapCoordinate?
  @Published var mapFocusRequest: LocationPin?
  @Published var requestSaveFavourite = false
+ @Published var editingFavourite: FavouriteLocation? = nil
  @Published var favouriteLocationsVersion = UUID()
  var mediaLoadVersion = 0
  init(workflowFile: URL? = nil) {
@@ -188,6 +203,7 @@ final class Library: ObservableObject {
  }
  let image = Set("3fr arq arw avif bmp cr2 cr3 crw dcr dng erf fff gif gpr heic heif hif iiq insp j2k jp2 jpeg jpg jxl mef mos mrw nef nrw orf pef png psb psd raf raw rw2 rwl sr2 srf srw tif tiff webp x3f".split(separator:" ").map(String.init))
  let video = Set("3g2 3gp 3gp2 3gpp avi crm dv f4v m2ts m4v mkv mov mp4 mpeg mpg mts mxf qt webm wmv".split(separator:" ").map(String.init))
+ var audio: Set<String> { MediaSupport.audioExtensions }
  var selected: Match? {
   if mode != .transfer { return selectedTargets.first.map { Match(id: $0.path, original: nil, exported: $0, status: "Media") } }
   if let pair = files.first(where: { $0.id == selection }) { return pair }
@@ -195,7 +211,89 @@ final class Library: ObservableObject {
   return Match(id: url.path, original: url, exported: url, status: "Original only")
  }
  var matched: Int { files.filter { $0.original != nil }.count }
- func kind(_ url: URL) -> String? { image.contains(url.pathExtension.lowercased()) ? "image" : video.contains(url.pathExtension.lowercased()) ? "video" : nil }
+ func kind(_ url: URL) -> String? {
+  let ext = url.pathExtension.lowercased()
+  if image.contains(ext) { return "image" }
+  if video.contains(ext) { return "video" }
+  if audio.contains(ext) { return "audio" }
+  return nil
+ }
+ var filteredMediaItems: [MediaItem] {
+  guard mediaFilter.isActive else { return mediaItems }
+  return mediaItems.filter { item in
+   let hasGPS = locationDrafts[item.id] != nil || (!removedLocationPaths.contains(item.id) && item.pin != nil)
+   return mediaFilter.matches(
+    name: item.name,
+    folder: item.folderPath,
+    mediaKind: kind(item.url),
+    hasGPS: hasGPS,
+    hasPending: hasPending(item.id),
+    searchableValues: [item.make, item.model, item.lens, item.city, item.country, item.fileType, item.artist, item.album]
+   )
+  }
+ }
+ var isSelectionReadOnlyAudio: Bool {
+  let targets = editingTargets.isEmpty ? selectedTargets : editingTargets
+  return !targets.isEmpty && targets.allSatisfy { MediaSupport.isReadOnlyAudioExtension($0.pathExtension) }
+ }
+ var canCompareSelectedFiles: Bool {
+  if mode == .transfer {
+   if selectedTargets.count == 2 { return true }
+   if selectedTargets.count <= 1, let pair = selected, pair.original != nil { return true }
+   return false
+  }
+  return selectedTargets.count == 2
+ }
+ func compareSelectedFiles() {
+  guard !busy, !mediaLoading else { return }
+  let leftURL: URL
+  let rightURL: URL
+  if mode == .transfer {
+   if selectedTargets.count == 2 {
+    leftURL = selectedTargets[0]
+    rightURL = selectedTargets[1]
+   } else if let pair = selected, let original = pair.original {
+    leftURL = original
+    rightURL = pair.exported
+   } else {
+    return
+   }
+  } else {
+   let ordered = displayedMediaOrder.filter { mediaSelection.contains($0) }
+   let targets = ordered.count == 2 ? ordered.map { URL(fileURLWithPath: $0) } : selectedTargets
+   guard targets.count == 2 else { return }
+   leftURL = targets[0]
+   rightURL = targets[1]
+  }
+  var seed = [String: [String: Any]]()
+  for url in [leftURL, rightURL] {
+   if let tags = mediaItems.first(where: { $0.url == url })?.tags ?? inspectedDocuments[url.path], !tags.isEmpty {
+    seed[url.path] = tags
+   }
+  }
+  if seed.count == 2 {
+   comparePair = CompareFilesPair(left: leftURL, right: rightURL, initialTags: seed)
+   return
+  }
+  guard exif != nil else {
+   message = "ExifTool is required to compare metadata."
+   return
+  }
+  busy = true
+  DispatchQueue.global(qos: .userInitiated).async {
+   let fetched = self.readReviewBatch([leftURL, rightURL])
+   var merged = seed
+   for url in [leftURL, rightURL] {
+    if merged[url.path] == nil {
+     merged[url.path] = fetched[url.path] ?? [:]
+    }
+   }
+   DispatchQueue.main.async {
+    self.busy = false
+    self.comparePair = CompareFilesPair(left: leftURL, right: rightURL, initialTags: merged)
+   }
+  }
+ }
  func choose(_ originals: Bool) {
   let panel = NSOpenPanel(); panel.canChooseFiles=false; panel.canChooseDirectories=true; panel.allowsMultipleSelection=false
   panel.message = originals ? "Choose the folder containing your original files." : "Choose the folder containing your exported files."
@@ -403,14 +501,19 @@ final class Library: ObservableObject {
   }
  }
 }
+enum ThumbnailKind { case list, grid, preview }
+
 final class ThumbnailStore {
  static let shared = ThumbnailStore(size: NSSize(width: 72, height: 72), byteLimit: 24 * 1024 * 1024, count: 256)
+ static let grid = ThumbnailStore(size: NSSize(width: 240, height: 240), byteLimit: 48 * 1024 * 1024, count: 256)
  static let preview = ThumbnailStore(size: NSSize(width: 480, height: 320), byteLimit: 12 * 1024 * 1024, count: 8)
+ static var exifToolPathProvider: (() -> String?)?
  let cache = NSCache<NSURL, NSImage>()
  private let size: NSSize
  private var waiting: [URL: [(NSImage) -> Void]] = [:]
  private var queue: [URL] = []
  private var active = 0
+ private let fallbackQueue = DispatchQueue(label: "com.joongatag.thumbnail-fallback", qos: .utility, attributes: .concurrent)
 
  private init(size: NSSize, byteLimit: Int, count: Int) {
   self.size = size
@@ -426,21 +529,57 @@ final class ThumbnailStore {
   startNext()
  }
 
+ private func finishLoading(_ url: URL, image: NSImage, cost: Int? = nil) {
+  if let cost {
+   cache.setObject(image, forKey: url as NSURL, cost: cost)
+  }
+  let callbacks = waiting.removeValue(forKey: url) ?? []
+  active -= 1
+  callbacks.forEach { $0(image) }
+  startNext()
+ }
+
  private func startNext() {
   while active < 4, !queue.isEmpty {
    let url = queue.removeFirst()
    active += 1
    let request = QLThumbnailGenerator.Request(fileAt: url, size: size, scale: 2, representationTypes: .all)
+   let targetMax = Int(max(size.width, size.height) * 2)
    QLThumbnailGenerator.shared.generateBestRepresentation(for: request) { result, _ in
+    let ext = url.pathExtension
+    let needsFallback = result == nil || (result?.type != .thumbnail && (MediaSupport.isRawExtension(ext) || MediaSupport.isAudioExtension(ext)))
+    if !needsFallback, let result {
+     DispatchQueue.main.async {
+      let cost = result.cgImage.bytesPerRow * result.cgImage.height
+      self.finishLoading(url, image: result.nsImage, cost: cost)
+     }
+     return
+    }
+    if let exifPath = Self.exifToolPathProvider?() {
+     self.fallbackQueue.async {
+      var extracted: NSImage? = nil
+      for tag in MediaSupport.previewFallbackTags(for: ext) {
+       if let data = Library.extractBinaryTag(tag, from: url, exifPath: exifPath),
+          MediaSupport.detectImageFormat(data) != nil,
+          let decoded = Library.decodedDownsampledImage(from: data, maxPixelSize: targetMax) {
+        extracted = decoded
+        break
+       }
+      }
+      DispatchQueue.main.async {
+       if let extracted {
+        self.finishLoading(url, image: extracted, cost: targetMax * targetMax * 4)
+       } else {
+        let icon = result?.nsImage ?? NSWorkspace.shared.icon(forFile: url.path)
+        self.finishLoading(url, image: icon)
+       }
+      }
+     }
+     return
+    }
     DispatchQueue.main.async {
      let image = result?.nsImage ?? NSWorkspace.shared.icon(forFile: url.path)
-     if let bitmap = result?.cgImage {
-      self.cache.setObject(image, forKey: url as NSURL, cost: bitmap.bytesPerRow * bitmap.height)
-     }
-     let callbacks = self.waiting.removeValue(forKey: url) ?? []
-     self.active -= 1
-     callbacks.forEach { $0(image) }
-     self.startNext()
+     self.finishLoading(url, image: image)
     }
    }
   }
@@ -452,6 +591,7 @@ struct Thumbnail: View {
  var contentMode: ContentMode = .fit
  var cornerRadius: CGFloat = 5
  var largePreview = false
+ var thumbnailKind: ThumbnailKind? = nil
  @State private var image: NSImage?
  @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -476,7 +616,12 @@ struct Thumbnail: View {
   .task(id:url) {
    image = nil
    guard let url else { return }
-   let store = largePreview ? ThumbnailStore.preview : ThumbnailStore.shared
+   let resolvedKind = thumbnailKind ?? (largePreview ? .preview : .list)
+   let store: ThumbnailStore = switch resolvedKind {
+   case .list: ThumbnailStore.shared
+   case .grid: ThumbnailStore.grid
+   case .preview: ThumbnailStore.preview
+   }
    if let cached = store.cache.object(forKey:url as NSURL) {
     image = cached
     return
@@ -614,7 +759,7 @@ func category(_ row:MetadataRow)->String {
  if ["daylightsavings","hometowndst","destinationdst"].contains(key) || key.contains("date") || key.contains("time") && !key.contains("duration") && !key.contains("scale") && key != "exposuretime" {return "Dates & Times"}
  if key.contains("lens") || ["make","model","serialnumber","cameramodelname","software"].contains(key) {return "Camera & Lens"}
  if group == "capture" || key == "fnumber" || key.contains("exposure") || key.contains("aperture") || key.contains("shutter") || key.contains("focal") || key.contains("iso") || key.contains("flash") || key.contains("whitebalance") {return "Capture Settings"}
- if key.contains("audio") || key.contains("sample") || key.contains("channel") || group.contains("audio") {return "Audio"}
+ if MediaSupport.isAudioMetadataTag(name: key, group: group) {return "Audio"}
  if key.contains("color") || key.contains("colour") || key.contains("profile") || key.contains("gamma") || key.contains("primaries") {return "Colour"}
  if ["filetype","filesize","mimetype","imagesize","imagewidth","imageheight","duration","rotation","megapixels"].contains(key) {return "Information"}
  return "Other Metadata"
@@ -632,11 +777,12 @@ struct Inspector: View {
  @State private var pinnedTags = Set(JoongaTagStorage.stringArray(forKey: "PinnedMetadataTags") ?? [])
  var searchQuery: String { metadataSearch.trimmingCharacters(in: .whitespacesAndNewlines) }
  var multiSelection: Bool { library.selectedTargets.count > 1 }
+ var effectiveEditing: Bool { library.editing && !library.isSelectionReadOnlyAudio }
  var canCompare: Bool { library.mode == .transfer && (multiSelection || library.selected?.status == "Matched") }
- var differencesOnly: Bool { canCompare && library.changesOnly && !library.editing }
+ var differencesOnly: Bool { canCompare && library.changesOnly && !effectiveEditing }
  var rows:[MetadataRow] {
   let profile = library.activeTagProfile
-  return (library.editing ? metadataEditingRows(library.metadata) : library.metadata).filter { row in
+  return (effectiveEditing ? metadataEditingRows(library.metadata) : library.metadata).filter { row in
    guard !differencesOnly || row.changed else { return false }
    if !searchQuery.isEmpty {
     return "\(category(row)) \(readable(row.name)) \(row.id) \(row.original) \(row.exported)".localizedCaseInsensitiveContains(searchQuery)
@@ -673,8 +819,23 @@ struct Inspector: View {
           .font(.system(size:10)).padding(.top,3)
         }
        }
+       if library.isSelectionReadOnlyAudio {
+        Label("Tags for this audio format are read-only; M4A/M4B files are directly editable.", systemImage: "lock")
+         .font(.system(size: 10.5))
+         .foregroundStyle(.secondary)
+         .padding(9)
+         .frame(maxWidth: .infinity, alignment: .leading)
+         .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+         .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color.primary.opacity(0.08)))
+       }
+       if !multiSelection, let targetURL = previewURL, !library.reading {
+        let tags = library.inspectedDocuments[targetURL.path] ?? [:]
+        if MediaSupport.hasEmbeddedArtworkTag(tags) || MediaSupport.isArtworkWritableExtension(targetURL.pathExtension) {
+         EmbeddedArtworkCard(library: library, url: targetURL, tags: tags, editing: effectiveEditing)
+        }
+       }
        Divider().opacity(0.45)
-       if canCompare && !library.editing {
+       if canCompare && !effectiveEditing {
         AccentSegments(label: "Metadata comparison", options: [(true, "Differences"), (false, "All Metadata")],
                        selection: $library.changesOnly)
        }
@@ -733,8 +894,8 @@ struct Inspector: View {
          .tint(library.activeTagProfileID == TagProfile.allID ? .secondary : accent.tint)
          .help("Tag Profiles & Jump to Section")
        }
-       if library.mode == .transfer { Toggle("Edit metadata", isOn: $library.editing).toggleStyle(.switch).tint(accent.tint).controlSize(.small).disabled(library.busy || library.exif == nil) }
-       if library.editing {
+       if library.mode == .transfer { Toggle("Edit metadata", isOn: $library.editing).toggleStyle(.switch).tint(accent.tint).controlSize(.small).disabled(library.busy || library.exif == nil || library.isSelectionReadOnlyAudio) }
+       if effectiveEditing {
         let pendingLocations = Set(library.editingTargets.compactMap { library.locationDrafts[$0.path] })
         if !pendingLocations.isEmpty {
          MetadataStatusLabel(title: pendingLocations.count == 1 ? "Pending location · " + (pendingLocations.first?.text ?? "") : "Multiple pending locations",
@@ -820,6 +981,7 @@ struct Inspector: View {
             searchActive: !searchQuery.isEmpty,
             advancedCount: values.count
            )
+           .disabled(!effectiveEditing)
           }
           if !showUnifiedDates || showAdvancedDates || !searchQuery.isEmpty {
            let nameCounts = Dictionary(grouping: values) { $0.name.lowercased() }.mapValues(\.count)
@@ -834,11 +996,11 @@ struct Inspector: View {
               }
              }.frame(maxWidth:.infinity,alignment:.leading)
              VStack(alignment:.trailing,spacing:4) {
-              if library.editing, let tag=editableMetadataTag(row,rows:library.metadata) { MetadataValueEditor(library: library, row: row, tag:tag).disabled(library.busy) }
+              if effectiveEditing, let tag=editableMetadataTag(row,rows:library.metadata) { MetadataValueEditor(library: library, row: row, tag:tag).disabled(library.busy) }
               else if row.mixed { MetadataStatusLabel(title: "Multiple values", symbol: "circle.lefthalf.filled") }
               else {
-               MetadataValueDisplay(row:row, preferOriginal:library.editing ? library.editOriginal : library.activeOriginals, hasOriginal:selected.original != nil)
-               if library.editing { Label(row.group == "Composite" ? "Calculated" : "Read-only",systemImage:"lock").font(.system(size:9)).foregroundStyle(.secondary).help(row.group == "Composite" ? "ExifTool calculates this value from other metadata; edit the underlying capture tags instead." : "This is file information, not an editable metadata field.") }
+               MetadataValueDisplay(row:row, preferOriginal:effectiveEditing ? library.editOriginal : library.activeOriginals, hasOriginal:selected.original != nil)
+               if effectiveEditing { Label(row.group == "Composite" ? "Calculated" : "Read-only",systemImage:"lock").font(.system(size:9)).foregroundStyle(.secondary).help(row.group == "Composite" ? "ExifTool calculates this value from other metadata; edit the underlying capture tags instead." : "This is file information, not an editable metadata field.") }
               }
              }.font(.system(size:11)).multilineTextAlignment(.trailing).textSelection(.enabled).frame(maxWidth:.infinity,alignment:.trailing)
             }.padding(.vertical,7)
@@ -879,7 +1041,51 @@ struct Workspace:View {
    Divider()
    HStack(spacing:12) {
     if library.busy || library.mediaLoading { ProgressView().controlSize(.small) }
-    Text(library.message.isEmpty ? (library.mode == .transfer ? "\(library.matched) matched" : "\(library.mediaItems.count) files") : library.message).font(.system(size:11)).foregroundStyle(.secondary)
+    let fileSummary = library.mode == .transfer
+     ? "\(library.matched) matched"
+     : (library.mediaFilter.isActive ? "\(library.filteredMediaItems.count) of \(library.mediaItems.count) files" : "\(library.mediaItems.count) files")
+    Text(library.message.isEmpty ? fileSummary : library.message).font(.system(size:11)).foregroundStyle(.secondary)
+    if library.mode != .transfer {
+     Divider().frame(height: 14)
+     HStack(spacing: 6) {
+      Button {
+       if library.showFileFilter || library.mediaFilter.isActive {
+        if library.mediaFilter.isActive {
+         library.focusFilterTrigger = UUID()
+        } else {
+         library.showFileFilter = false
+        }
+       } else {
+        library.showFileFilter = true
+        library.focusFilterTrigger = UUID()
+       }
+      } label: {
+       Image(systemName: "line.3.horizontal.decrease.circle")
+        .foregroundStyle(library.mediaFilter.isActive ? accent.tint : .secondary)
+      }
+      .help("Filter files (⌘F)")
+      .accessibilityLabel("Filter files")
+
+      Button {
+       library.mediaViewStyle = library.mediaViewStyle == .list ? .grid : .list
+      } label: {
+       Image(systemName: library.mediaViewStyle == .list ? "square.grid.2x2" : "list.bullet")
+        .foregroundStyle(.secondary)
+      }
+      .help(library.mediaViewStyle == .list ? "Switch to Grid View (⌥⌘2)" : "Switch to List View (⌥⌘1)")
+      .accessibilityLabel(library.mediaViewStyle == .list ? "Switch to Grid View" : "Switch to List View")
+
+      if library.mediaViewStyle == .grid {
+       Slider(value: $library.mediaGridZoom, in: 100...220)
+        .controlSize(.mini)
+        .frame(width: 64)
+        .help("Thumbnail size")
+        .accessibilityLabel("Thumbnail size")
+      }
+     }
+     .buttonStyle(.borderless)
+     .font(.system(size: 12))
+    }
     Spacer()
     Text("\(library.selectedTargets.count) selected").font(.system(size:10)).foregroundStyle(.secondary)
     if !library.pendingPaths.isEmpty {
@@ -932,7 +1138,8 @@ struct Workspace:View {
   .background(Vibrancy(material: .underWindowBackground, blendingMode: .behindWindow).ignoresSafeArea(.all, edges: .top))
    .sheet(isPresented: $library.showSettings) { SettingsView(library: library) }
    .sheet(isPresented: $library.showPhotosImport) { PhotosImportView(library: library) }
-   .sheet(isPresented: $library.showWorkflows) { WorkflowView(library:library) }.sheet(isPresented:Binding(get:{library.report != nil && !library.showWorkflows && !library.showSettings && !library.showPhotosImport},set:{if !$0{library.report=nil}})) { OperationResults(library:library) }
+   .sheet(item: $library.comparePair) { pair in MetadataCompareSheet(library: library, pair: pair) }
+   .sheet(isPresented: $library.showWorkflows) { WorkflowView(library:library) }.sheet(isPresented:Binding(get:{library.report != nil && !library.showWorkflows && !library.showSettings && !library.showPhotosImport && library.comparePair == nil},set:{if !$0{library.report=nil}})) { OperationResults(library:library) }
  }
 }
 final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSToolbarDelegate, NSToolbarItemValidation, NSMenuItemValidation, NSMenuDelegate {
@@ -999,6 +1206,14 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSToolbarDel
    previewWindow.selectedURL = { [weak self] in
     guard let library = self?.library, let pair = library.selected else { return nil }
     return library.mode == .transfer && library.activeOriginals ? pair.original : pair.exported
+   }
+   previewWindow.canSelectAllMedia = { [weak self] in
+    guard let library = self?.library else { return false }
+    return library.mode != .transfer && !library.filteredMediaItems.isEmpty
+   }
+   previewWindow.selectAllMedia = { [weak self] in
+    guard let library = self?.library, library.mode != .transfer else { return }
+    library.mediaSelection = Set(library.filteredMediaItems.map(\.id))
    }
    previewWindow.enableQuickLook()
   }
@@ -1145,10 +1360,12 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSToolbarDel
   command(metadataMenu, "Remove Location", #selector(removeLocationMenu))
   metadataMenu.addItem(.separator())
   command(metadataMenu, "Batch Find & Replace…", #selector(batchFindReplaceMenu))
+  command(metadataMenu, "Compare Selected Files…", #selector(compareSelectedMenu), key: "c").keyEquivalentModifierMask = [.command, .option]
   command(metadataMenu, "Strip Metadata…", #selector(stripMetadataMenu))
   metadataMenu.addItem(.separator())
   command(metadataMenu, "Set Cover Artwork…", #selector(setCoverArtworkMenu))
   command(metadataMenu, "Remove Cover Artwork", #selector(removeCoverArtworkMenu))
+  command(metadataMenu, "Extract Cover Artwork…", #selector(extractCoverArtworkMenu))
   let colourItem = metadataMenu.addItem(withTitle: "Colour & Thumbnail", action: nil, keyEquivalent: "")
   let colourSubmenu = NSMenu(title: "Colour & Thumbnail")
   colourItem.submenu = colourSubmenu
@@ -1172,6 +1389,10 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSToolbarDel
   for (index, mode) in WorkspaceMode.allCases.enumerated() {
    command(view, "\(mode.rawValue) Workspace", #selector(selectWorkspaceFromMenu(_:)), key: String(index + 1)).tag = index
   }
+  view.addItem(.separator())
+  command(view, "As List", #selector(viewAsListMenu), key: "1").keyEquivalentModifierMask = [.command, .option]
+  command(view, "As Grid", #selector(viewAsGridMenu), key: "2").keyEquivalentModifierMask = [.command, .option]
+  command(view, "Filter Files…", #selector(toggleFileFilterMenu), key: "f")
   view.addItem(.separator())
   command(view, "Quick Look", #selector(quickLook))
   command(view, "Previous File", #selector(previous), key: "[").keyEquivalentModifierMask = [.command, .option]
@@ -1298,6 +1519,15 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSToolbarDel
  @objc private func stripMetadataMenu() { library.showStripMetadata(for: library.selectedTargets) }
  @objc private func setCoverArtworkMenu() { library.stageCoverArtwork(for: library.selectedTargets) }
  @objc private func removeCoverArtworkMenu() { library.removeCoverArtwork(for: library.selectedTargets) }
+ @objc private func extractCoverArtworkMenu() { library.extractCoverArtwork(for: library.selectedTargets) }
+ @objc private func compareSelectedMenu() { library.compareSelectedFiles() }
+ @objc private func viewAsListMenu() { library.mediaViewStyle = .list }
+ @objc private func viewAsGridMenu() { library.mediaViewStyle = .grid }
+ @objc private func toggleFileFilterMenu() {
+  guard library.mode != .transfer else { return }
+  library.showFileFilter = true
+  library.focusFilterTrigger = UUID()
+ }
  @objc private func assignICCMenu() { library.assignICCProfile(for: library.selectedTargets) }
  @objc private func removeICCMenu() { library.removeICCProfile(for: library.selectedTargets) }
  @objc private func extractThumbsMenu() { library.extractEmbeddedThumbnails(for: library.selectedTargets) }
@@ -1341,6 +1571,19 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSToolbarDel
    return workspaceAvailable && !library.mediaLoading && library.exif != nil && !library.selectedTargets.isEmpty
   case #selector(setCoverArtworkMenu), #selector(removeCoverArtworkMenu):
    return workspaceAvailable && !library.mediaLoading && library.exif != nil && !library.artworkTargets(library.selectedTargets).isEmpty
+  case #selector(extractCoverArtworkMenu):
+   return workspaceAvailable && !library.mediaLoading && library.exif != nil && !library.selectedTargets.isEmpty
+  case #selector(compareSelectedMenu):
+   return workspaceAvailable && !library.mediaLoading && library.canCompareSelectedFiles
+  case #selector(viewAsListMenu):
+   item.state = library.mediaViewStyle == .list ? .on : .off
+   return workspaceAvailable && library.mode != .transfer
+  case #selector(viewAsGridMenu):
+   item.state = library.mediaViewStyle == .grid ? .on : .off
+   return workspaceAvailable && library.mode != .transfer
+  case #selector(toggleFileFilterMenu):
+   item.state = library.showFileFilter || library.mediaFilter.isActive ? .on : .off
+   return workspaceAvailable && library.mode != .transfer
   case #selector(copyXMPMenu):
    return workspaceAvailable && !library.mediaLoading && library.exif != nil && library.selectedTargets.count == 1
   case #selector(pasteXMPMenu):

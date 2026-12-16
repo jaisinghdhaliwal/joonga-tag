@@ -73,7 +73,7 @@ internal static class PlaceSearch
                 ? (val.GetString() ?? "").Trim() : "";
 
             var street = string.Join(" ", new[] { Text("housenumber"), Text("street") }.Where(v => v.Length > 0));
-            var sub = FirstNonEmpty(Text("district"), Text("locality"), street, Text("name"));
+            var sub = FirstNonEmpty(street, Text("district"), Text("locality"), Text("name"));
             var city = FirstNonEmpty(Text("city"), Text("town"), Text("village"), Text("county"));
             var state = Text("state");
             var country = Text("country");

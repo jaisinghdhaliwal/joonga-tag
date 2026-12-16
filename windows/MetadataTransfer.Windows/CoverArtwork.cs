@@ -7,7 +7,7 @@ namespace MetadataTransfer.Windows;
 public sealed partial class MainWindow
 {
     private static string[] ArtworkTargets(string[] files) =>
-        files.Where(file => Path.GetExtension(file).ToLowerInvariant() is ".mp4" or ".mov" or ".m4v").ToArray();
+        files.Where(file => MediaSupport.IsArtworkWritableExtension(Path.GetExtension(file))).ToArray();
 
     private async Task StageCoverArtworkAsync(string[] files, bool remove)
     {
@@ -36,7 +36,86 @@ public sealed partial class MainWindow
             }
         }
         await ApplyWorkflow([operation], targets);
-        status.Text = remove ? $"Staged cover artwork removal for {targets.Length} videos." :
-            $"Staged cover artwork for {targets.Length} videos.";
+        var noun = targets.Length == 1 ? "file" : "files";
+        status.Text = remove ? $"Staged cover artwork removal for {targets.Length} {noun}." :
+            $"Staged cover artwork for {targets.Length} {noun}.";
+        Inspect();
+    }
+
+    private async Task ExtractCoverArtworkAsync(string[] files)
+    {
+        if (busy || exif is not { } tool || files.Length == 0) return;
+
+        if (files.Length == 1)
+        {
+            var file = files[0];
+            (byte[] Data, string Format)? extracted = null;
+            await RunOperation(async token =>
+            {
+                extracted = await tool.ExtractEmbeddedPreviewAsync(
+                    file, MediaSupport.ArtworkTags(Path.GetExtension(file)), token);
+            }, "Reading cover artwork…");
+            if (extracted is not { } artwork)
+            {
+                status.Text = $"No embedded artwork found in {Path.GetFileName(file)}.";
+                return;
+            }
+            var picker = new SaveFileDialog
+            {
+                Title = "Extract cover artwork",
+                FileName = $"{Path.GetFileNameWithoutExtension(file)}_artwork.{artwork.Format}",
+                Filter = $"{artwork.Format.ToUpperInvariant()} image|*.{artwork.Format}"
+            };
+            if (picker.ShowDialog(this) != true) return;
+            try
+            {
+                await File.WriteAllBytesAsync(picker.FileName, artwork.Data);
+                status.Text = $"Extracted artwork to {Path.GetFileName(picker.FileName)}.";
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+                UI.Results(this, "Could not extract artwork", error.Message);
+            }
+            return;
+        }
+
+        var folderPicker = new OpenFolderDialog { Title = "Choose folder for extracted cover artwork" };
+        if (folderPicker.ShowDialog(this) != true) return;
+        var destination = folderPicker.FolderName;
+        var saved = 0;
+        var skipped = 0;
+        var lines = new List<string>();
+        await RunOperation(async token =>
+        {
+            for (var i = 0; i < files.Length; i++)
+            {
+                token.ThrowIfCancellationRequested();
+                var file = files[i];
+                status.Text = $"Extracting artwork · {i + 1} of {files.Length}";
+                progress.Value = (double)i / files.Length;
+                var extracted = await tool.ExtractEmbeddedPreviewAsync(
+                    file, MediaSupport.ArtworkTags(Path.GetExtension(file)), token);
+                if (extracted is not { } artwork)
+                {
+                    skipped++;
+                    lines.Add($"SKIPPED · {file}\nNo embedded artwork found.");
+                    continue;
+                }
+                var stem = Path.GetFileNameWithoutExtension(file);
+                var target = Path.Combine(destination, $"{stem}_artwork.{artwork.Format}");
+                var suffix = 2;
+                while (File.Exists(target))
+                {
+                    target = Path.Combine(destination, $"{stem}_artwork_{suffix}.{artwork.Format}");
+                    suffix++;
+                }
+                await File.WriteAllBytesAsync(target, artwork.Data, token);
+                saved++;
+                lines.Add($"EXTRACTED · {file}\nSaved to {target}");
+            }
+        }, "Extracting cover artwork…", determinate: true);
+        status.Text = $"Extracted artwork from {saved} of {files.Length} files" + (skipped > 0 ? $" ({skipped} skipped)" : "");
+        lastReport = string.Join("\n\n", lines);
+        UI.Results(this, "Cover artwork extraction", lastReport);
     }
 }

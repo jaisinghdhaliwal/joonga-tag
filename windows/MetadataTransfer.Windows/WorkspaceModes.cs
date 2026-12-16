@@ -169,8 +169,14 @@ public sealed partial class MainWindow
         mediaList.SelectionChanged+=(_,_)=>
         {
             if(syncingMedia||mode==WorkspaceMode.Transfer)return;
-            mediaSelection.Clear();
-            mediaSelection.UnionWith(mediaList.SelectedItems.Cast<WorkspaceMedia>().Select(item=>item.Path));
+            syncingMedia=true;
+            try
+            {
+                mediaSelection.Clear();
+                mediaSelection.UnionWith(mediaList.SelectedItems.Cast<WorkspaceMedia>().Select(item=>item.Path));
+                SyncSelectionToGrid();
+            }
+            finally{syncingMedia=false;}
             UpdateControls();UpdateMap(true);Inspect();
         };
         mediaList.PreviewKeyDown+=(_,e)=>
@@ -197,6 +203,8 @@ public sealed partial class MainWindow
         copyPath.Click+=(_,_)=>SetMediaClipboard(string.Join(Environment.NewLine,SelectedPaths));
         var copyNames = new MenuItem { Header="Copy filenames" };
         copyNames.Click+=(_,_)=>SetMediaClipboard(string.Join(Environment.NewLine,SelectedPaths.Select(Path.GetFileName)));
+        var compare = new MenuItem { Header="Compare selected files…", InputGestureText="Ctrl+Alt+C" };
+        compare.Click+=(_,_)=>_ = CompareSelectedFilesAsync();
         var metadata = MetadataMenu(() => SelectedPaths);
         var copyLocation = new MenuItem{Header="Copy location",InputGestureText="Ctrl+Shift+C"};
         copyLocation.Click+=(_,_)=>CopySelectedLocation();
@@ -206,24 +214,34 @@ public sealed partial class MainWindow
         removeLocation.Click+=(_,_)=>RemoveLocation(SelectedPaths);
         var remove = new MenuItem{Header="Remove from list",InputGestureText="Delete"};
         remove.Click+=(_,_)=>RemoveSelectedMedia();
-        foreach(var item in new[]{quick,open,reveal,copyPath,copyNames,workflow,metadata,copyLocation,pasteLocation,removeLocation,remove})menu.Items.Add(item);
+        foreach(var item in new[]{quick,open,reveal,copyPath,copyNames,compare,workflow,metadata,copyLocation,pasteLocation,removeLocation,remove})menu.Items.Add(item);
         menu.Opened+=(_,_)=>
         {
             quick.IsEnabled=open.IsEnabled=reveal.IsEnabled=copyPath.IsEnabled=copyNames.IsEnabled=workflow.IsEnabled=remove.IsEnabled=!busy&&mediaSelection.Count>0;
+            compare.IsEnabled = CanCompareSelectedFiles();
             metadata.IsEnabled = !busy && exif is not null && mediaSelection.Count > 0;
             copyLocation.IsEnabled=!busy&&SelectedMapPoint() is not null;
             pasteLocation.IsEnabled=removeLocation.IsEnabled=!busy&&exif is not null&&mediaSelection.Count>0;
         };
+        InitializeMediaBrowserUI(menu);
         mediaList.ContextMenu=menu;
         mediaStripes.Background=UI.Stripes();
-        mediaWorkspace.Children.Add(mediaStripes);
-        mediaWorkspace.Children.Add(mediaList);
-        mediaEmpty.Children.Add(UI.Text("Drop photos, videos, or folders here",16,true));
+        var leftDock = new DockPanel();
+        DockPanel.SetDock(mediaFilterBar, Dock.Top);
+        leftDock.Children.Add(mediaFilterBar);
+        var leftBody = new Grid();
+        leftBody.Children.Add(mediaStripes);
+        leftBody.Children.Add(mediaList);
+        leftBody.Children.Add(mediaGrid);
+        mediaEmpty.Children.Add(UI.Text("Drop photos, videos, audio, or folders here",16,true));
         var actions=UI.Horizontal(UI.Button("Add files…",ChooseMedia),UI.Button("Add folder…",ChooseMediaFolder));
         actions.HorizontalAlignment=HorizontalAlignment.Center;
         actions.Margin=new Thickness(0,10,0,0);
         mediaEmpty.Children.Add(actions);
-        mediaWorkspace.Children.Add(mediaEmpty);
+        leftBody.Children.Add(mediaEmpty);
+        leftBody.Children.Add(filterEmpty);
+        leftDock.Children.Add(leftBody);
+        mediaWorkspace.Children.Add(leftDock);
         mediaWorkspace.Background=Brushes.Transparent;
         mediaWorkspace.AllowDrop=true;
         mediaWorkspace.PreviewDragOver+=(_,e)=>{e.Effects=!busy&&e.Data.GetDataPresent(DataFormats.FileDrop)?DragDropEffects.Copy:DragDropEffects.None;e.Handled=true;};
@@ -342,6 +360,7 @@ public sealed partial class MainWindow
         workspace.Visibility=transfer?Visibility.Visible:Visibility.Collapsed;
         mediaWorkspace.Visibility=transfer?Visibility.Collapsed:Visibility.Visible;
         addFiles.Visibility=transfer?Visibility.Collapsed:Visibility.Visible;
+        mediaBrowserControls.Visibility=transfer?Visibility.Collapsed:Visibility.Visible;
         for(var i=2;i<folderCommands.Children.Count;i++)folderCommands.Children[i].Visibility=transfer?Visibility.Visible:Visibility.Collapsed;
         copy.Visibility=transfer?Visibility.Visible:Visibility.Collapsed;
         previewPaneButton.Visibility=value==WorkspaceMode.Map?Visibility.Collapsed:Visibility.Visible;
@@ -380,12 +399,35 @@ public sealed partial class MainWindow
 
     private void UpdateMediaEmpty()
     {
-        mediaEmpty.Visibility=mediaItems.Count==0?Visibility.Visible:Visibility.Collapsed;
-        mediaList.Visibility=mediaItems.Count==0?Visibility.Collapsed:Visibility.Visible;
+        bool hasAny = mediaItems.Count > 0;
+        int filteredCount = FilteredMediaCount();
+        bool showFilterBar = hasAny && (showFileFilter || mediaFilter.IsActive);
+        mediaFilterBar.Visibility = showFilterBar ? Visibility.Visible : Visibility.Collapsed;
+        mediaFilterCount.Text = mediaFilter.IsActive ? $"{filteredCount}/{mediaItems.Count}" : "";
+
+        bool isGrid = mediaViewStyle == "grid";
+        mediaEmpty.Visibility = !hasAny ? Visibility.Visible : Visibility.Collapsed;
+        filterEmpty.Visibility = hasAny && filteredCount == 0 ? Visibility.Visible : Visibility.Collapsed;
+        mediaList.Visibility = hasAny && filteredCount > 0 && !isGrid ? Visibility.Visible : Visibility.Collapsed;
+        mediaGrid.Visibility = hasAny && filteredCount > 0 && isGrid ? Visibility.Visible : Visibility.Collapsed;
+        mediaStripes.Visibility = !isGrid || !hasAny ? Visibility.Visible : Visibility.Collapsed;
+
         // Draw only the empty tail; populated rows draw their own tint.
-        int firstEmptyStripe=mediaItems.Count+mediaItems.Count%2;
-        mediaStripes.Margin=new Thickness(10,35+firstEmptyStripe*UI.FileRowHeight,10,6);
-        if(mapPane is not null)mapPane.Visibility=mode==WorkspaceMode.Map?Visibility.Visible:Visibility.Collapsed;
+        int firstEmptyStripe = filteredCount + filteredCount % 2;
+        mediaStripes.Margin = new Thickness(10, 35 + firstEmptyStripe * UI.FileRowHeight, 10, 6);
+
+        filterToggleBtn.Foreground = mediaFilter.IsActive ? UI.Orange : Foreground;
+        viewStyleToggleBtn.Content = UI.Glyph(isGrid ? "\uE8FD" : "\uF0E2");
+        var styleTip = isGrid ? "Switch to List View (Ctrl+Alt+1)" : "Switch to Grid View (Ctrl+Alt+2)";
+        viewStyleToggleBtn.ToolTip = styleTip;
+        System.Windows.Automation.AutomationProperties.SetName(viewStyleToggleBtn, styleTip);
+        mediaGridZoomSlider.Visibility = isGrid ? Visibility.Visible : Visibility.Collapsed;
+
+        if (!busy && mode != WorkspaceMode.Transfer && hasAny)
+        {
+            status.Text = mediaFilter.IsActive ? $"{filteredCount} of {mediaItems.Count} files" : $"{mediaItems.Count} files";
+        }
+        if (mapPane is not null) mapPane.Visibility = mode == WorkspaceMode.Map ? Visibility.Visible : Visibility.Collapsed;
     }
 
     internal async Task CheckMediaWorkspaceAsync(string source)
@@ -411,7 +453,7 @@ public sealed partial class MainWindow
     private void ChooseMedia()
     {
         if(busy)return;
-        var picker=new OpenFileDialog{Multiselect=true,Title="Add photos or videos",Filter="All files|*.*"};
+        var picker=new OpenFileDialog{Multiselect=true,Title="Add photos, videos, or audio",Filter="All files|*.*"};
         if(picker.ShowDialog(this)==true)_=AddMedia(picker.FileNames);
     }
 
@@ -449,9 +491,11 @@ public sealed partial class MainWindow
             foreach(var row in rows)mediaItems.Add(row);
             mediaSelection.IntersectWith(paths);
             if(mediaSelection.Count==0&&rows.Length>0)mediaSelection.Add(rows[0].Path);
-            foreach(var row in rows.Where(row=>mediaSelection.Contains(row.Path)))mediaList.SelectedItems.Add(row);
+            SyncSelectionToDataGrid();
+            SyncSelectionToGrid();
         }
         finally{syncingMedia=false;}
+        mediaCollectionView?.Refresh();
         status.Text=rows.Length==0?"No supported media found":tool is null?"Choose ExifTool in Settings to load metadata.":$"{rows.Length} files";
         UpdateMediaEmpty();UpdatePending();UpdateMap();
         if(tool is null||rows.Length==0)return;
@@ -578,9 +622,10 @@ public sealed partial class MainWindow
         else status.Text="Clipboard has no valid latitude and longitude.";
     }
 
-    private void StageLocation(double latitude,double longitude) => StageLocation(SelectedPaths, latitude, longitude);
+    private void StageLocation(double latitude, double longitude, ResolvedAddress? addressOverride = null) =>
+        StageLocation(SelectedPaths, latitude, longitude, addressOverride);
 
-    private void StageLocation(string[] paths, double latitude, double longitude)
+    private void StageLocation(string[] paths, double latitude, double longitude, ResolvedAddress? addressOverride = null)
     {
         if(busy||exif is null||paths.Length==0||!(latitude is >= -90 and <= 90&&longitude is >= -180 and <= 180))return;
         foreach(var path in paths)
@@ -588,20 +633,58 @@ public sealed partial class MainWindow
             removedLocationPaths.Remove(path);
             locationDrafts[path]=new GeoPoint(path,latitude,longitude);
         }
-        status.Text=$"Location staged for {paths.Length} files";
-        UpdatePending();UpdateMap();
-        if (settings.AutoReverseGeocode) _ = AutoReverseGeocodeAsync(paths, latitude, longitude);
+        if (addressOverride is { IsEmpty: false })
+        {
+            foreach (var path in paths)
+            {
+                var baseTags = mediaItems.FirstOrDefault(m => m.Path.Equals(path, StringComparison.OrdinalIgnoreCase))?.Tags
+                    ?? inspectedDocuments.GetValueOrDefault(path)
+                    ?? new Dictionary<string, string>();
+                var existing = new Dictionary<string, string>(baseTags, StringComparer.Ordinal);
+                if (drafts.TryGetValue(path, out var stagedMap))
+                {
+                    foreach (var (k, v) in stagedMap) existing[k] = v;
+                }
+                var edits = addressOverride.StagedEdits(UnifiedDateSupport.IsVideo(path), existing, overwriteExisting: true);
+                if (edits.Count > 0)
+                {
+                    if (!drafts.TryGetValue(path, out var map)) drafts[path] = map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                    foreach (var (k, v) in edits) map[k] = v;
+                }
+            }
+            var summary = string.Join(", ", new[] { addressOverride.SubLocation, addressOverride.City, addressOverride.Country }
+                .Select(s => s.Trim()).Where(s => s.Length > 0).Take(2));
+            var noun = paths.Length == 1 ? "file" : "files";
+            status.Text = summary.Length > 0
+                ? $"Location & {summary} staged for {paths.Length} {noun}."
+                : $"Location & address staged for {paths.Length} {noun}.";
+        }
+        else
+        {
+            status.Text=$"Location staged for {paths.Length} files";
+            if (settings.AutoReverseGeocode) _ = AutoReverseGeocodeAsync(paths, latitude, longitude);
+        }
+        UpdatePending();UpdateMap();Inspect();
     }
 
     private void NavigateMedia(int offset)
     {
-        var rows=mediaList.Items.Cast<WorkspaceMedia>().ToArray();
-        var index=Array.IndexOf(rows,mediaList.SelectedItem as WorkspaceMedia);
+        var rows=(mediaCollectionView?.Cast<WorkspaceMedia>().ToArray() ?? mediaList.Items.Cast<WorkspaceMedia>().ToArray());
+        var selectedItem = (mediaViewStyle == "grid" ? mediaGrid.SelectedItem : mediaList.SelectedItem) as WorkspaceMedia;
+        var index=Array.IndexOf(rows,selectedItem);
         if(index<0&&offset<0)index=rows.Length;
         var target=index+offset;
         if(target<0||target>=rows.Length)return;
-        mediaList.SelectedItem=rows[target];
-        mediaList.ScrollIntoView(rows[target]);
+        if(mediaViewStyle=="grid")
+        {
+            mediaGrid.SelectedItem=rows[target];
+            mediaGrid.ScrollIntoView(rows[target]);
+        }
+        else
+        {
+            mediaList.SelectedItem=rows[target];
+            mediaList.ScrollIntoView(rows[target]);
+        }
     }
 
     private void SelectMapFiles(string[] paths)
@@ -614,15 +697,18 @@ public sealed partial class MainWindow
         try
         {
             mediaList.SelectedItems.Clear();
+            mediaGrid.SelectedItems.Clear();
             mediaSelection.Clear();
             foreach(var item in items)
             {
                 mediaList.SelectedItems.Add(item);
+                mediaGrid.SelectedItems.Add(item);
                 mediaSelection.Add(item.Path);
             }
         }
         finally { syncingMedia=false; }
-        mediaList.ScrollIntoView(items[0]);
+        if(mediaViewStyle=="grid") mediaGrid.ScrollIntoView(items[0]);
+        else mediaList.ScrollIntoView(items[0]);
         UpdateControls();UpdateMap();
     }
 
@@ -666,10 +752,11 @@ internal sealed class WorkspaceMedia(string path) : INotifyPropertyChanged
     public Dictionary<string,string> Tags { get; private set; }=[];
     public GeoPoint? Location { get; private set; }
     private GeoPoint? draftLocation;
-    private bool pending, removedLocation, thumbnailRequested;
+    private bool pending, removedLocation, thumbnailRequested, gridThumbnailRequested;
     private string? readError;
     public GeoPoint? EffectiveLocation => draftLocation ?? (removedLocation ? null : Location);
     public ImageSource? Thumbnail { get; private set; }
+    public ImageSource? GridThumbnail { get; private set; }
     public int TagCount=>Tags.Keys.Count(tag=>tag!="SourceFile"&&!tag.StartsWith("System:")&&!tag.StartsWith("ExifTool:"));
     public string Make=>Tag("Make");
     public string Model=>Tag("Model","CameraModelName");
@@ -686,11 +773,17 @@ internal sealed class WorkspaceMedia(string path) : INotifyPropertyChanged
     public string Region=>Tag("State","Province-State");
     public string Country=>Tag("Country","Country-PrimaryLocationName");
     public string Altitude=>Tag("GPSAltitude");
+    public string Artist=>Tag("Artist","AlbumArtist","Creator","By-line");
+    public string Album=>Tag("Album");
     public string CaptureDate=>Tag("DateTimeOriginal","Keys:CreationDate","QuickTime:CreateDate","CreateDate");
     public string Coordinates=>EffectiveLocation is { } point?string.Create(CultureInfo.InvariantCulture,$"{point.Latitude:F7}, {point.Longitude:F7}"):"";
     public (int HasLocation,double Latitude,double Longitude) GpsOrder => EffectiveLocation is { } point
         ? (1,point.Latitude,point.Longitude) : (0,0,0);
     public bool HasPending=>pending;
+    public bool HasGps => EffectiveLocation is not null;
+    public bool IsVideo => Matching.Kind(Path) == "video";
+    public bool IsAudio => Matching.Kind(Path) == "audio";
+    public string GridSubtitle => string.Join(" · ", new[] { Format, CaptureDate.Length > 0 ? CaptureDate : Folder }.Where(s => s.Length > 0));
     public string Status=>pending?"Pending":readError is not null?"Read error":"";
     public event PropertyChangedEventHandler? PropertyChanged;
     private string Tag(params string[] names)=>names.Select(name=>Tags.GetValueOrDefault(name)??
@@ -699,5 +792,6 @@ internal sealed class WorkspaceMedia(string path) : INotifyPropertyChanged
     public void SetReadError(string message){readError=message;Changed();}
     public void SetDraft(bool hasDraft,GeoPoint? point,bool isRemovedLocation=false){if(pending!=hasDraft||draftLocation!=point||removedLocation!=isRemovedLocation){pending=hasDraft;draftLocation=point;removedLocation=isRemovedLocation;Changed();}}
     public async void LoadThumbnail(){if(thumbnailRequested)return;thumbnailRequested=true;Thumbnail=await Thumbnails.Load(Path,96);Changed();}
+    public async void LoadGridThumbnail(){if(gridThumbnailRequested)return;gridThumbnailRequested=true;GridThumbnail=await Thumbnails.Load(Path,256);Changed();}
     private void Changed()=>PropertyChanged?.Invoke(this,new PropertyChangedEventArgs(null));
 }

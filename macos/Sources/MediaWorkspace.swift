@@ -30,6 +30,8 @@ struct MediaItem: Identifiable {
     let state: String
     let country: String
     let altitude: String
+    let artist: String
+    let album: String
     let tagCount: Int
 
     init(url: URL, tags: [String: Any], pin: LocationPin?) {
@@ -86,6 +88,8 @@ struct MediaItem: Identifiable {
         self.state = lookup("State", "Province-State")
         self.country = lookup("Country", "Country-PrimaryLocationName")
         self.altitude = lookup("GPSAltitude")
+        self.artist = lookup("Artist", "AlbumArtist", "Creator", "By-line")
+        self.album = lookup("Album")
         self.tagCount = count
     }
 
@@ -343,15 +347,35 @@ extension Library {
         return nil
     }
 
-    func stageLocation(_ coordinate: MapCoordinate, targets: [URL]) {
+    func stageLocation(_ coordinate: MapCoordinate, targets: [URL], addressOverride: ResolvedAddress? = nil) {
         guard !busy, exif != nil, CLLocationCoordinate2DIsValid(coordinate.coordinate), !targets.isEmpty else { return }
         for target in targets {
             removedLocationPaths.remove(target.path)
             locationDrafts[target.path] = coordinate
         }
-        message = "Location staged for \(targets.count) \(targets.count == 1 ? "file" : "files")"
-        if autoReverseGeocode {
-            autoReverseGeocodeCoordinate(coordinate, targets: targets)
+        if let address = addressOverride, !address.isEmpty {
+            for target in targets {
+                let stored = (mediaItems.first(where: { $0.id == target.path })?.tags ?? inspectedDocuments[target.path] ?? [:])
+                    .mapValues { TagValueSupport.formatExifValue($0) }
+                let existing = stored.merging(drafts[target.path] ?? [:]) { _, d in d }
+                let edits = address.stagedEdits(isVideo: UnifiedDateSupport.isVideo(target), existing: existing, overwriteExisting: true)
+                if !edits.isEmpty {
+                    drafts[target.path, default: [:]].merge(edits) { _, u in u }
+                }
+            }
+            let summary = [address.subLocation, address.city, address.country]
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+                .prefix(2)
+                .joined(separator: ", ")
+            message = summary.isEmpty
+                ? "Location & address staged for \(targets.count) \(targets.count == 1 ? "file" : "files")"
+                : "Location & \(summary) staged for \(targets.count) \(targets.count == 1 ? "file" : "files")"
+        } else {
+            message = "Location staged for \(targets.count) \(targets.count == 1 ? "file" : "files")"
+            if autoReverseGeocode {
+                autoReverseGeocodeCoordinate(coordinate, targets: targets)
+            }
         }
     }
 
@@ -396,7 +420,15 @@ extension Library {
     func saveFavouriteLocation(name: String, point: MapCoordinate) {
         let value = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !value.isEmpty else { return }
-        let updated = favouriteLocations.filter { $0.name.caseInsensitiveCompare(value) != .orderedSame } + [.init(name: value, point: point)]
+        saveFavouriteLocation(FavouriteLocation(name: value, point: point))
+    }
+
+    func saveFavouriteLocation(_ favourite: FavouriteLocation, replacingID: UUID? = nil) {
+        let value = favourite.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !value.isEmpty else { return }
+        let updated = favouriteLocations.filter {
+            $0.id != replacingID && $0.name.caseInsensitiveCompare(value) != .orderedSame
+        } + [favourite]
         storeFavouriteLocations(updated)
     }
 
@@ -446,9 +478,31 @@ struct MediaWorkspace: View {
 
     var body: some View {
         HSplitView {
-            Group {
-                if library.mediaItems.isEmpty { emptyFiles }
-                else { MediaTable(library: library, mode: library.mode) }
+            VStack(spacing: 0) {
+                if !library.mediaItems.isEmpty && (library.showFileFilter || library.mediaFilter.isActive) {
+                    MediaFilterBar(library: library)
+                    Divider()
+                }
+                if library.mediaItems.isEmpty {
+                    emptyFiles
+                } else if library.filteredMediaItems.isEmpty {
+                    VStack(spacing: 10) {
+                        Image(systemName: "line.3.horizontal.decrease.circle")
+                            .font(.system(size: 28, weight: .light))
+                            .foregroundStyle(.secondary)
+                        Text("No files match the current filter")
+                            .font(.headline)
+                        Button("Clear Filter") {
+                            library.mediaFilter = MediaFilter()
+                            library.showFileFilter = false
+                        }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else if library.mediaViewStyle == .grid {
+                    MediaGridView(library: library)
+                } else {
+                    MediaTable(library: library, mode: library.mode)
+                }
             }
             .frame(minWidth: 240, maxWidth: .infinity)
             .layoutPriority(1)
@@ -483,7 +537,7 @@ struct MediaWorkspace: View {
         VStack(spacing: 12) {
             Image(systemName: "photo.on.rectangle.angled").font(.system(size: 32, weight: .light))
                 .foregroundStyle(.secondary)
-            Text(library.mediaLoading ? "Reading metadata…" : "Drop photos, videos, or folders here")
+            Text(library.mediaLoading ? "Reading metadata…" : "Drop photos, videos, audio, or folders here")
                 .font(.headline).multilineTextAlignment(.center)
             Button("Add Files or Folders…", action: library.chooseMedia).disabled(library.mediaLoading)
         }
@@ -507,6 +561,29 @@ struct FavouriteLocation: Codable, Identifiable {
     var id = UUID()
     let name: String
     let point: MapCoordinate
+    var subLocation: String? = nil
+    var city: String? = nil
+    var state: String? = nil
+    var country: String? = nil
+    var countryCode: String? = nil
+
+    var resolvedAddress: ResolvedAddress? {
+        let addr = ResolvedAddress(
+            subLocation: (subLocation ?? "").trimmingCharacters(in: .whitespacesAndNewlines),
+            city: (city ?? "").trimmingCharacters(in: .whitespacesAndNewlines),
+            state: (state ?? "").trimmingCharacters(in: .whitespacesAndNewlines),
+            country: (country ?? "").trimmingCharacters(in: .whitespacesAndNewlines),
+            countryCode: (countryCode ?? "").trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        )
+        return addr.isEmpty ? nil : addr
+    }
+
+    var addressSummary: String {
+        [subLocation, city, country]
+            .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+            .joined(separator: ", ")
+    }
 }
 
 private extension View {
@@ -560,7 +637,6 @@ private struct WorkspaceMap: View {
     @State private var search: MKLocalSearch?
     @State private var results: [LocationPin] = []
     @State private var status = ""
-    @State private var name = ""
 
     private var pins: [LocationPin] {
         guard isActive else { return [] }
@@ -585,6 +661,114 @@ private struct WorkspaceMap: View {
         library.selectedMapLocation
     }
 
+    private var canEditSelectedLocation: Bool {
+        !library.selectedTargets.isEmpty && !library.busy && library.exif != nil
+    }
+
+    @ViewBuilder
+    private var mapOptionsMenu: some View {
+        Menu {
+            Picker("Map Style", selection: $mapStyle) { ForEach(WorkspaceMapStyle.allCases) { Text($0.rawValue).tag($0) } }
+            Toggle("Show Selected Files Only", isOn: $selectedOnly)
+            Button("Fit Visible Pins") { fitRequest = UUID() }.disabled(pins.isEmpty)
+            Divider()
+            Toggle("Auto-fill Address on Pin", isOn: $library.autoReverseGeocode)
+            Button("Reverse Geocode Selected…") { library.reverseGeocode(for: library.selectedTargets) }
+                .disabled(!canEditSelectedLocation)
+            Button("Resolve Missing GPS…") { library.showResolveMissingGPS(for: library.selectedTargets) }
+                .disabled(!canEditSelectedLocation)
+            Button("Set Altitude & Heading…") { library.showAltitudeAndHeading(for: library.selectedTargets) }
+                .disabled(!canEditSelectedLocation)
+            Button("Remove Location") { library.removeLocation(for: library.selectedTargets) }
+                .disabled(!canEditSelectedLocation)
+        } label: {
+            Label("Map Options", systemImage: "map").labelStyle(.iconOnly)
+                .font(.system(size: 13, weight: .medium))
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+        .tint(.primary)
+        .padding(.horizontal, 14)
+        .frame(height: 36)
+        .mapControlSurface(in: Capsule(), interactive: true)
+    }
+
+    @ViewBuilder
+    private var mapControlsOverlay: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            MapGlassGroup {
+                HStack(spacing: 8) {
+                    Image(systemName: "magnifyingglass")
+                        .foregroundStyle(.secondary)
+                    TextField("Search for a place or address", text: $query)
+                        .textFieldStyle(.plain)
+                        .onSubmit(find)
+                        .onChange(of: query) { _ in
+                            results = []
+                            if search == nil { status = "" }
+                        }
+                    if !query.isEmpty {
+                        Button {
+                            query = ""
+                            results = []
+                            if search == nil { status = "" }
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                        .help("Clear search")
+                    }
+                }
+                .padding(.horizontal, 14)
+                .frame(height: 36)
+                .frame(minWidth: 90, maxWidth: 320)
+                .mapControlSurface(in: Capsule(), interactive: true)
+
+                Button(action: find) {
+                    Image(systemName: "magnifyingglass").accessibilityLabel("Search")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(accent.selectionText(active: true))
+                        .padding(.horizontal, 16)
+                        .frame(height: 36)
+                }
+                .buttonStyle(.plain)
+                .mapTintedGlassSurface(accent.tint, in: Capsule())
+                .opacity(query.trimmingCharacters(in: .whitespaces).isEmpty || search != nil ? 0.5 : 1)
+                .disabled(query.trimmingCharacters(in: .whitespaces).isEmpty || search != nil)
+
+                mapOptionsMenu
+            }
+
+            if !results.isEmpty {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 6) {
+                        ForEach(results) { place in
+                            Button(place.title) { stage(MapCoordinate(place.coordinate)); results = [] }
+                                .buttonStyle(.borderless).tint(.primary)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                    }
+                    .padding(12)
+                }
+                .frame(maxWidth: 320, maxHeight: 150)
+                .mapControlSurface(in: RoundedRectangle(cornerRadius: 14, style: .continuous), interactive: true)
+            }
+
+            if !status.isEmpty {
+                Text(status)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .mapControlSurface(in: Capsule())
+            }
+        }
+        .padding(.top, 14)
+        .padding(.leading, 14)
+        .padding(.trailing, 72)
+    }
+
     var body: some View {
         WorkspaceMapView(pins: pins, searchSelection: library.mapFocusRequest, style: mapStyle, fitRequest: fitRequest, isActive: isActive, accent: accent, onSelect: { ids in
             library.mediaSelection = ids
@@ -597,103 +781,7 @@ private struct WorkspaceMap: View {
             library.lastMapPoint = point
             library.stageLocation(point, targets: library.selectedTargets)
         }
-        .overlay(alignment: .topLeading) {
-            VStack(alignment: .leading, spacing: 10) {
-                MapGlassGroup {
-                    HStack(spacing: 8) {
-                        Image(systemName: "magnifyingglass")
-                            .foregroundStyle(.secondary)
-                        TextField("Search for a place or address", text: $query)
-                            .textFieldStyle(.plain)
-                            .onSubmit(find)
-                            .onChange(of: query) { _ in
-                                results = []
-                                if search == nil { status = "" }
-                            }
-                        if !query.isEmpty {
-                            Button {
-                                query = ""
-                                results = []
-                                if search == nil { status = "" }
-                            } label: {
-                                Image(systemName: "xmark.circle.fill")
-                                    .foregroundStyle(.secondary)
-                            }
-                            .buttonStyle(.plain)
-                            .help("Clear search")
-                        }
-                    }
-                    .padding(.horizontal, 14)
-                    .frame(height: 36)
-                    .frame(minWidth: 90, maxWidth: 320)
-                    .mapControlSurface(in: Capsule(), interactive: true)
-
-                    Button(action: find) {
-                        Image(systemName: "magnifyingglass").accessibilityLabel("Search")
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(accent.selectionText(active: true))
-                            .padding(.horizontal, 16)
-                            .frame(height: 36)
-                    }
-                    .buttonStyle(.plain)
-                    .mapTintedGlassSurface(accent.tint, in: Capsule())
-                    .opacity(query.trimmingCharacters(in: .whitespaces).isEmpty || search != nil ? 0.5 : 1)
-                    .disabled(query.trimmingCharacters(in: .whitespaces).isEmpty || search != nil)
-
-                    Menu {
-                        Picker("Map Style", selection: $mapStyle) { ForEach(WorkspaceMapStyle.allCases) { Text($0.rawValue).tag($0) } }
-                        Toggle("Show Selected Files Only", isOn: $selectedOnly)
-                        Button("Fit Visible Pins") { fitRequest = UUID() }.disabled(pins.isEmpty)
-                        Divider()
-                        Toggle("Auto-fill Address on Pin", isOn: $library.autoReverseGeocode)
-                        Button("Reverse Geocode Selected…") { library.reverseGeocode(for: library.selectedTargets) }
-                            .disabled(library.selectedTargets.isEmpty || library.busy || library.exif == nil)
-                        Button("Resolve Missing GPS…") { library.showResolveMissingGPS(for: library.selectedTargets) }
-                            .disabled(library.selectedTargets.isEmpty || library.busy || library.exif == nil)
-                        Button("Set Altitude & Heading…") { library.showAltitudeAndHeading(for: library.selectedTargets) }
-                            .disabled(library.selectedTargets.isEmpty || library.busy || library.exif == nil)
-                        Button("Remove Location") { library.removeLocation(for: library.selectedTargets) }
-                            .disabled(library.selectedTargets.isEmpty || library.busy || library.exif == nil)
-                    } label: {
-                        Label("Map Options", systemImage: "map").labelStyle(.iconOnly)
-                            .font(.system(size: 13, weight: .medium))
-                    }
-                    .menuStyle(.borderlessButton)
-                    .fixedSize()
-                    .tint(.primary)
-                    .padding(.horizontal, 14)
-                    .frame(height: 36)
-                    .mapControlSurface(in: Capsule(), interactive: true)
-                }
-
-                if !results.isEmpty {
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 6) {
-                            ForEach(results) { place in
-                                Button(place.title) { stage(MapCoordinate(place.coordinate)); results = [] }
-                                    .buttonStyle(.borderless).tint(.primary)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                            }
-                        }
-                        .padding(12)
-                    }
-                    .frame(maxWidth: 320, maxHeight: 150)
-                    .mapControlSurface(in: RoundedRectangle(cornerRadius: 14, style: .continuous), interactive: true)
-                }
-
-                if !status.isEmpty {
-                    Text(status)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 6)
-                        .mapControlSurface(in: Capsule())
-                }
-            }
-            .padding(.top, 14)
-            .padding(.leading, 14)
-            .padding(.trailing, 72)
-        }
+        .overlay(alignment: .topLeading) { mapControlsOverlay }
         .onChange(of: library.mediaSelection) { ids in
             guard isActive else { return }
             if ids.count == 1, let sourcePoint { focusPoint(sourcePoint) }
@@ -701,15 +789,11 @@ private struct WorkspaceMap: View {
         .onChange(of: mapStyle) { JoongaTagStorage.set($0.rawValue, forKey: "WorkspaceMapStyle") }
         .onChange(of: selectedOnly) { JoongaTagStorage.set($0, forKey: "MapShowsSelectedOnly") }
         .onDisappear { search?.cancel() }
-        .alert("Save Favourite Location", isPresented: $library.requestSaveFavourite) {
-            TextField("Name, e.g. Home", text: $name)
-            Button("Cancel", role: .cancel) { name = "" }
-            Button("Save") {
-                if let point = library.lastMapPoint ?? sourcePoint {
-                    library.saveFavouriteLocation(name: name, point: point)
-                }
-                name = ""
-            }
+        .sheet(isPresented: $library.requestSaveFavourite) {
+            FavouriteLocationSheet(library: library, point: library.lastMapPoint ?? sourcePoint ?? MapCoordinate(CLLocationCoordinate2D(latitude: 0, longitude: 0)))
+        }
+        .sheet(item: $library.editingFavourite) { favourite in
+            FavouriteLocationSheet(library: library, point: favourite.point, existing: favourite)
         }
     }
 

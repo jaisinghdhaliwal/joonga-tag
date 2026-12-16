@@ -160,6 +160,7 @@ struct TagProfile: Identifiable, Codable, Hashable {
     static let allID = "all"
     static let photographyID = "photography"
     static let videoID = "video"
+    static let audioID = "audio"
     static let editorialID = "editorial"
     static let minimalID = "minimal"
 
@@ -178,6 +179,11 @@ struct TagProfile: Identifiable, Codable, Hashable {
             "Title", "Description", "Comment", "Genre", "Artist", "Album", "Rating", "Label",
             "GPSCoordinates", "GPSLatitude", "GPSLongitude",
             "VideoFrameRate", "CompressorName", "AvgBitrate", "AudioChannels", "AudioSampleRate", "ColorPrimaries", "TransferCharacteristics"
+        ], isBuiltIn: true),
+        TagProfile(id: audioID, name: "Audio & Music", tags: [
+            "FileType", "FileSize", "Duration", "AudioSampleRate", "AudioChannels", "AudioBitrate", "AvgBitrate", "SampleRate", "ChannelMode",
+            "Title", "Artist", "AlbumArtist", "Album", "Composer", "Genre", "Track", "TrackNumber", "DiskNumber", "DiscNumber",
+            "Year", "CreateDate", "DateTimeOriginal", "BPM", "Lyrics", "Comment", "Copyright", "Rating"
         ], isBuiltIn: true),
         TagProfile(id: editorialID, name: "Editorial (IPTC & XMP)", tags: [
             "Title", "Headline", "Description", "Caption-Abstract", "Keywords", "Subject",
@@ -248,7 +254,11 @@ enum TagCatalog {
         .init(tag: "ItemList:TVSeason", label: "TV Season", category: "Video", detail: "Season number"),
         .init(tag: "ItemList:TVEpisode", label: "TV Episode", category: "Video", detail: "Episode number"),
         .init(tag: "ItemList:TrackNumber", label: "Track Number", category: "Audio", detail: "Audio track number"),
+        .init(tag: "ItemList:DiskNumber", label: "Disc Number", category: "Audio", detail: "Audio disc number"),
+        .init(tag: "ItemList:AlbumArtist", label: "Album Artist", category: "Audio", detail: "Primary album artist"),
         .init(tag: "ItemList:Composer", label: "Composer", category: "Audio", detail: "Composer name"),
+        .init(tag: "ItemList:Lyrics", label: "Lyrics", category: "Audio", detail: "Embedded song lyrics"),
+        .init(tag: "ItemList:ContentRating", label: "Content Advisory Rating", category: "Audio", detail: "Explicit / Clean advisory"),
 
         // Camera & Lens
         .init(tag: "EXIF:Make", label: "Camera Make", category: "Camera & Lens", detail: "Camera manufacturer"),

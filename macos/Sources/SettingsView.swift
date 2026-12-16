@@ -23,6 +23,7 @@ extension Library {
     }
 
     func configureExifTool() {
+        ThumbnailStore.exifToolPathProvider = { [weak self] in self?.currentExifPath() }
         let stored = JoongaTagStorage.string(forKey: Self.customExifToolDefaultsKey)?
             .trimmingCharacters(in: .whitespacesAndNewlines)
         applyExifToolConfiguration(
@@ -243,7 +244,7 @@ struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.joongaAccent) private var accent
     @State private var showPreviewOnLaunch = JoongaTagStorage.object(forKey: "ShowPreviewOnLaunch") as? Bool ?? true
-    @State private var autoReverseGeocode = JoongaTagStorage.bool(forKey: "AutoReverseGeocode", default: false)
+    @State private var autoReverseGeocode = JoongaTagStorage.bool(forKey: "AutoReverseGeocode", default: true)
     @State private var preserveFileModifyDate = JoongaTagStorage.bool(forKey: "PreserveFileModifyDate", default: true)
     @State private var keepOriginalBackups = JoongaTagStorage.bool(forKey: "KeepOriginalBackups", default: true)
     @State private var confirmingUninstall = false

@@ -21,7 +21,7 @@ internal sealed class MapPane : DockPanel, IDisposable
     private readonly Settings settings;
     private readonly Action saveSettings;
     private readonly Func<GeoPoint?> sourcePoint;
-    private readonly Action<double,double> stage;
+    private readonly Action<double,double,ResolvedAddress?> stage;
     private readonly Action<string[]> selectFiles;
     private GeoPoint? lastPoint;
     private HashSet<string> selection = [], staged = [];
@@ -38,7 +38,7 @@ internal sealed class MapPane : DockPanel, IDisposable
     public Action? ReverseGeocodeRequested, ResolveMissingGpsRequested, AltitudeHeadingRequested, RemoveLocationRequested;
 
     public MapPane(Settings settings, Action saveSettings, Func<GeoPoint?> sourcePoint,
-        Action<double,double> stage, Action<string[]> selectFiles)
+        Action<double,double,ResolvedAddress?> stage, Action<string[]> selectFiles)
     {
         this.settings=settings;this.saveSettings=saveSettings;this.sourcePoint=sourcePoint;this.stage=stage;this.selectFiles=selectFiles;
         Margin=new Thickness(10,8,10,8);
@@ -249,7 +249,7 @@ internal sealed class MapPane : DockPanel, IDisposable
                 return;
             }
             lastPoint=new GeoPoint("",latitude,longitude);
-            if(canWrite&&selection.Count>0)stage(latitude,longitude);
+            if(canWrite&&selection.Count>0)stage(latitude,longitude,null);
             UpdateActions();
         }
     }
@@ -367,9 +367,12 @@ internal sealed class MapPane : DockPanel, IDisposable
         menu.Items.Add(Item("Save current location…",SaveFavourite,sourcePoint() is not null||lastPoint is not null));
         foreach(var favourite in settings.MapFavourites)
         {
-            var entry=new MenuItem{Header=favourite.Name.Replace("_","__")};
+            var addressSummary = favourite.AddressSummary();
+            var label = addressSummary.Length == 0 ? favourite.Name : $"{favourite.Name}  ({addressSummary})";
+            var entry=new MenuItem{Header=label.Replace("_","__")};
             entry.Items.Add(Item("Show on map",()=>FocusPoint(favourite.Latitude,favourite.Longitude)));
-            entry.Items.Add(Item("Apply to selection",()=>{stage(favourite.Latitude,favourite.Longitude);FocusPoint(favourite.Latitude,favourite.Longitude);},canWrite&&selection.Count>0));
+            entry.Items.Add(Item("Apply to selection",()=>{stage(favourite.Latitude,favourite.Longitude,favourite.ToResolvedAddress());FocusPoint(favourite.Latitude,favourite.Longitude);},canWrite&&selection.Count>0));
+            entry.Items.Add(Item("Edit…",()=>SaveFavouriteAt(new GeoPoint("",favourite.Latitude,favourite.Longitude),favourite)));
             entry.Items.Add(Item("Remove",()=>{settings.MapFavourites.Remove(favourite);saveSettings();}));
             menu.Items.Add(entry);
         }
@@ -382,23 +385,135 @@ internal sealed class MapPane : DockPanel, IDisposable
         SaveFavouriteAt(point);
     }
 
-    private void SaveFavouriteAt(GeoPoint point)
+    private void SaveFavouriteAt(GeoPoint point, FavouriteLocation? existing = null)
     {
-        var dialog=UI.Window("Save favourite location",380,180,Window.GetWindow(this));
-        dialog.MinHeight=160;
-        var panel=new StackPanel{Margin=new Thickness(16)};
-        panel.Children.Add(UI.Text("Location name"));
-        var name=UI.Input("Name, e.g. Home");
-        panel.Children.Add(name);
-        var save=UI.Button("Save",()=>{if(!string.IsNullOrWhiteSpace(name.Text))dialog.DialogResult=true;});
-        save.IsDefault=true;
-        panel.Children.Add(UI.Horizontal(UI.Button("Cancel",dialog.Close),save));
-        dialog.Content=panel;
-        dialog.Loaded+=(_,_)=>name.Focus();
-        if(dialog.ShowDialog()!=true)return;
-        var title=name.Text.Trim();
-        settings.MapFavourites.RemoveAll(item=>item.Name.Equals(title,StringComparison.OrdinalIgnoreCase));
-        settings.MapFavourites.Add(new FavouriteLocation(title,point.Latitude,point.Longitude));
+        var coordsText = string.Create(CultureInfo.InvariantCulture, $"{point.Latitude:F6}, {point.Longitude:F6}");
+        var dialog = UI.Window(existing is null ? "Save favourite location" : "Edit favourite location", 450, 420, Window.GetWindow(this));
+        dialog.SizeToContent = SizeToContent.Height;
+        dialog.ResizeMode = ResizeMode.NoResize;
+        dialog.ShowInTaskbar = false;
+
+        var panel = new StackPanel { Margin = new Thickness(18) };
+        var header = new DockPanel { Margin = new Thickness(0, 0, 0, 10) };
+        var lookupStatus = UI.Muted("", 10.5);
+        DockPanel.SetDock(lookupStatus, Dock.Right);
+        header.Children.Add(lookupStatus);
+        var titleBlock = new StackPanel();
+        titleBlock.Children.Add(UI.Text(existing is null ? "Save favourite location" : "Edit favourite location", 16, true));
+        titleBlock.Children.Add(UI.Muted(coordsText, 11));
+        header.Children.Add(titleBlock);
+        panel.Children.Add(header);
+
+        TextBox AddRow(string label, string initial, string placeholder)
+        {
+            panel.Children.Add(UI.Muted(label, 11));
+            var box = UI.Input(placeholder, initial);
+            box.Margin = new Thickness(0, 3, 0, 8);
+            panel.Children.Add(box);
+            return box;
+        }
+
+        var nameBox = AddRow("Name", existing?.Name ?? "", "Name, e.g. Home or Studio");
+        var subBox = AddRow("Street / Sub-location (fix door number here)", existing?.SubLocation ?? "", "Door number & street");
+        var cityBox = AddRow("City", existing?.City ?? "", "City");
+        var stateBox = AddRow("State / Region", existing?.State ?? "", "State, province, or county");
+
+        panel.Children.Add(UI.Muted("Country & Code", 11));
+        var countryGrid = new Grid { Margin = new Thickness(0, 3, 0, 8) };
+        countryGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        countryGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(8) });
+        countryGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(82) });
+        var countryBox = UI.Input("Country", existing?.Country ?? "");
+        var codeBox = UI.Input("ISO code, e.g. GB", existing?.CountryCode ?? "");
+        countryGrid.Children.Add(countryBox);
+        Grid.SetColumn(codeBox, 2);
+        countryGrid.Children.Add(codeBox);
+        panel.Children.Add(countryGrid);
+
+        panel.Children.Add(UI.Muted("When saved, applying this favourite writes its address fields as well as its coordinates.", 10.5));
+
+        CancellationTokenSource? lookupCts = null;
+        async Task RunLookupAsync(bool force)
+        {
+            lookupCts?.Cancel();
+            lookupCts?.Dispose();
+            lookupCts = new CancellationTokenSource();
+            lookupStatus.Text = "Looking up address…";
+            try
+            {
+                var resolved = await PlaceSearch.ReverseAsync(point.Latitude, point.Longitude, lookupCts.Token);
+                if (resolved is not null)
+                {
+                    if (force || string.IsNullOrWhiteSpace(subBox.Text)) subBox.Text = resolved.SubLocation;
+                    if (force || string.IsNullOrWhiteSpace(cityBox.Text)) cityBox.Text = resolved.City;
+                    if (force || string.IsNullOrWhiteSpace(stateBox.Text)) stateBox.Text = resolved.State;
+                    if (force || string.IsNullOrWhiteSpace(countryBox.Text)) countryBox.Text = resolved.Country;
+                    if (force || string.IsNullOrWhiteSpace(codeBox.Text)) codeBox.Text = resolved.CountryCode;
+                    lookupStatus.Text = "";
+                }
+                else
+                {
+                    lookupStatus.Text = "No address found";
+                }
+            }
+            catch
+            {
+                lookupStatus.Text = "";
+            }
+        }
+
+        var autoFill = UI.Button("Auto-fill address", () => _ = RunLookupAsync(force: true));
+        var clearAddr = UI.Button("Clear address", () =>
+        {
+            subBox.Text = cityBox.Text = stateBox.Text = countryBox.Text = codeBox.Text = "";
+        });
+        var cancel = UI.Button("Cancel", () => dialog.DialogResult = false);
+        cancel.IsCancel = true;
+        var save = UI.Button("Save", () => { if (!string.IsNullOrWhiteSpace(nameBox.Text)) dialog.DialogResult = true; });
+        save.IsDefault = true;
+        save.SetResourceReference(StyleProperty, "JoongaAccentButtonStyle");
+
+        var actions = new DockPanel { Margin = new Thickness(0, 12, 0, 0) };
+        var leftActions = UI.Horizontal(autoFill, clearAddr);
+        var rightActions = UI.Horizontal(cancel, save);
+        DockPanel.SetDock(leftActions, Dock.Left);
+        DockPanel.SetDock(rightActions, Dock.Right);
+        actions.Children.Add(leftActions);
+        actions.Children.Add(rightActions);
+        actions.Children.Add(new Border());
+        panel.Children.Add(actions);
+
+        dialog.Content = panel;
+        dialog.Loaded += (_, _) =>
+        {
+            nameBox.Focus();
+            if (existing is null && string.IsNullOrWhiteSpace(subBox.Text) && string.IsNullOrWhiteSpace(cityBox.Text))
+            {
+                _ = RunLookupAsync(force: false);
+            }
+        };
+        dialog.Closed += (_, _) => { lookupCts?.Cancel(); lookupCts?.Dispose(); };
+
+        if (dialog.ShowDialog() != true) return;
+        static string? Clean(string value, bool upper = false)
+        {
+            var t = value.Trim();
+            if (t.Length == 0) return null;
+            return upper ? t.ToUpperInvariant() : t;
+        }
+        var title = nameBox.Text.Trim();
+        var updated = new FavouriteLocation(
+            title,
+            point.Latitude,
+            point.Longitude,
+            Clean(subBox.Text),
+            Clean(cityBox.Text),
+            Clean(stateBox.Text),
+            Clean(countryBox.Text),
+            Clean(codeBox.Text, upper: true));
+        if (existing is not null) settings.MapFavourites.Remove(existing);
+        settings.MapFavourites.RemoveAll(item => item.Name.Equals(title, StringComparison.OrdinalIgnoreCase));
+        settings.MapFavourites.Add(updated);
         saveSettings();
     }
 

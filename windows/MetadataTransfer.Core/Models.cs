@@ -11,7 +11,32 @@ public sealed record Workflow(string Id, string Name, string Category, string[] 
 public sealed record WorkflowArchive(string Format, int Version, Workflow[] Presets);
 public sealed record OperationResult(string Path, bool Success, string Output);
 public sealed record GeoPoint(string Path, double Latitude, double Longitude, double? Altitude = null, double? Heading = null);
-public sealed record FavouriteLocation(string Name, double Latitude, double Longitude);
+public sealed record FavouriteLocation(
+    string Name,
+    double Latitude,
+    double Longitude,
+    string? SubLocation = null,
+    string? City = null,
+    string? State = null,
+    string? Country = null,
+    string? CountryCode = null)
+{
+    public ResolvedAddress? ToResolvedAddress()
+    {
+        var addr = new ResolvedAddress(
+            (SubLocation ?? "").Trim(),
+            (City ?? "").Trim(),
+            (State ?? "").Trim(),
+            (Country ?? "").Trim(),
+            (CountryCode ?? "").Trim().ToUpperInvariant());
+        return addr.IsEmpty ? null : addr;
+    }
+
+    public string AddressSummary() =>
+        string.Join(", ", new[] { SubLocation, City, Country }
+            .Select(s => (s ?? "").Trim())
+            .Where(s => s.Length > 0));
+}
 
 public static partial class WorkflowRules
 {
@@ -88,11 +113,13 @@ public sealed class Settings
     public List<FavouriteLocation> MapFavourites { get; set; } = [];
     public string MapStyle { get; set; } = "Normal";
     public bool MapShowsSelectedOnly { get; set; }
-    public bool AutoReverseGeocode { get; set; }
+    public bool AutoReverseGeocode { get; set; } = true;
     public string? DefaultExports { get; set; }
     public string? ExifTool { get; set; }
     public bool ShowInspector { get; set; } = true;
     public double MediaPaneWidth { get; set; } = 0;
+    public string MediaViewStyle { get; set; } = "list";
+    public double MediaGridZoom { get; set; } = 140;
     public Dictionary<string, List<string>> MediaColumns { get; set; } = [];
     public List<string> PinnedMetadataTags { get; set; } = [];
     public string ActiveTagProfile { get; set; } = TagProfile.AllId;

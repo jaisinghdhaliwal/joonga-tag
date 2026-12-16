@@ -7,6 +7,8 @@ final class FilePreviewWindow: NSWindow, QLPreviewPanelDataSource, QLPreviewPane
     var selectedFiles: (() -> [URL])?
     var selectedRow: (() -> QuickLookRow?)?
     var selectedURL: (() -> URL?)?
+    var canSelectAllMedia: (() -> Bool)?
+    var selectAllMedia: (() -> Void)?
     private var previewRow: QuickLookRow?
     private let thumbnails = NSHashTable<ThumbnailAnchorView>.weakObjects()
 
@@ -80,6 +82,17 @@ final class FilePreviewWindow: NSWindow, QLPreviewPanelDataSource, QLPreviewPane
     func numberOfPreviewItems(in panel: QLPreviewPanel!) -> Int { previewURLs.count }
     func previewPanel(_ panel: QLPreviewPanel!, previewItemAt index: Int) -> QLPreviewItem! { previewURLs[index] as NSURL }
 
+    override func selectAll(_ sender: Any?) {
+        selectAllMedia?()
+    }
+
+    override func validateUserInterfaceItem(_ item: NSValidatedUserInterfaceItem) -> Bool {
+        if item.action == #selector(selectAll(_:)) {
+            return canSelectAllMedia?() ?? false
+        }
+        return super.validateUserInterfaceItem(item)
+    }
+
     deinit { if let keyboardMonitor { NSEvent.removeMonitor(keyboardMonitor) } }
 }
 
@@ -131,6 +144,10 @@ struct FileContextMenu: View {
             if !library.artworkTargets(targets).isEmpty {
                 Button("Set Cover Artwork…") { library.stageCoverArtwork(for: targets) }
                 Button("Remove Cover Artwork") { library.removeCoverArtwork(for: targets) }
+            }
+            Button("Extract Cover Artwork…") { library.extractCoverArtwork(for: targets) }
+            if library.canCompareSelectedFiles {
+                Button("Compare Selected Files…") { library.compareSelectedFiles() }
             }
             Menu("Colour & Thumbnail") {
                 Button("Assign ICC Profile…") { library.assignICCProfile(for: targets) }

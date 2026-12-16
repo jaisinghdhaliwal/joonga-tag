@@ -106,10 +106,20 @@ changes; do not stop at a technically functional layout.
   MakerNote DST tags when present).
 - Geotagging supports multi-format GPS tracks (`.gpx`, `.kml`, `.nmea`),
   missing GPS interpolation from timestamped neighbours, reverse geocoding
-  (manual batch or optional **Auto-fill address when pinning on map** via
-  `CLGeocoder` on macOS and Photon on Windows), altitude/heading editing and
-  compass-cone pins, and staged **Remove Location** without changing media
+  (manual batch or **Auto-fill address when pinning on map** enabled by default
+  via `CLGeocoder` on macOS and Photon on Windows, prioritizing street & door
+  numbers), per-favourite editable address fields (so corrected door numbers or
+  addresses apply automatically with saved locations), altitude/heading editing
+  and compass-cone pins, and staged **Remove Location** without changing media
   until **Save Changes**.
+- Audio formats (`m4a`, `m4b`, `m4p`, `aax`, `f4a`, `f4b` editable; `mp3`,
+  `flac`, `wav`, `ogg`, `opus`, `aac`, `aiff`, `alac`, `ape`, `dsf`, `wv`, `wma`
+  read-only) share the media workspace, inspector, quick preview/Look, and
+  embedded artwork viewer/extractor; RAW/audio/video previews fall back to
+  ExifTool-extracted embedded images when system thumbnails are unavailable.
+- The shared file pane supports a slim collapsible filter bar (`Ctrl/Cmd+F`),
+  a toggleable List / Grid thumbnail view, and two-file side-by-side metadata
+  comparison with directional difference staging (`Save Changes` commits).
 
 ### Workspaces
 
@@ -191,6 +201,11 @@ helpers) live in `macos/Sources/GeoTools.swift` and
 `windows/MetadataTransfer.Core/GeoTools.cs`, with UI in
 `macos/Sources/GeoToolsUI.swift` and
 `windows/MetadataTransfer.Windows/GeoToolsDialogs.cs`.
+Phase 3 browser, audio, artwork, filter, grid, and comparison helpers live in
+`macos/Sources/MediaBrowserTools.swift` and
+`windows/MetadataTransfer.Core/MediaBrowserTools.cs`, with UI in
+`macos/Sources/MediaBrowserUI.swift` and
+`windows/MetadataTransfer.Windows/MediaBrowserUI.cs`.
 
 ### macOS
 
@@ -277,6 +292,47 @@ helpers) live in `macos/Sources/GeoTools.swift` and
 | macOS | `bash macos/build.command` | Verify `Assets.car`, bundled `Contents/Resources/exiftool/exiftool`, both slices with `lipo`, and strict code-sign verification. |
 | Windows x64 | `.\\windows\\Build.ps1 -Runtime win-x64` | Build verifies ExifTool, publishes self-contained app and runs core tests. |
 | Windows ARM64 | `.\\windows\\Build.ps1 -Runtime win-arm64` | Same core checks; confirm native visual/runtime behaviour on ARM hardware. |
+
+### Current state (2026-12-16)
+
+- Implemented **Phase 3** (Audio, Embedded Artwork, Filtering, Grid View,
+  Comparison & RAW/Audio Thumbnails) plus reverse-geocoding & saved-location
+  address usability improvements across macOS and Windows:
+  - **Audio formats & read-only guardrails:** added audio extension recognition
+    across `Metadata`, `Map`, and `Transfer` modes, an **Audio & Music**
+    visibility profile, audio TagCatalog entries (`AlbumArtist`, `DiskNumber`,
+    `Lyrics`, `TrackNumber`, `Composer`, etc.), writable tags/cover artwork on
+    MP4-container audio (`m4a`/`m4b`/`m4p`/`aax`), and a calm read-only banner
+    disabling edit inputs on non-ExifTool-writable audio formats (`mp3`, `flac`,
+    `wav`, `ogg`, `opus`, etc.).
+  - **Embedded artwork card, extractor & preview fallback:** added a single-file
+    **Cover Artwork** card in Inspector (`CoverArtwork.swift` / `Inspector.cs`),
+    **Extract Cover Artwork…** batch/single export via ExifTool binary stream
+    extraction (`ExifService.ExtractBinaryTagAsync`), Windows `PreviewWindow`
+    audio playback with embedded artwork fallback, and ExifTool embedded preview
+    fallback (`PreviewImage`/`JpgFromRaw`/`CoverArt`/`Picture`/`Artwork`) in
+    `ThumbnailStore` (macOS) and `Thumbnails` (Windows).
+  - **File filter bar, Grid/Gallery view & Side-by-side Comparison:** added an
+    unobtrusive filter bar (`Cmd/Ctrl+F` for text, type, GPS state, and pending
+    edits), a List ↔ Grid thumbnail toggle with persistent zoom slider and
+    `Cmd+A` / Shift / Cmd selection, and a modal **Compare Selected Files…**
+    diff viewer with directional `←` / `→` staging into pending drafts.
+  - **Default auto-reverse-geocode & editable saved-location addresses:**
+    enabled **Auto-fill address when pinning on map** by default (`true`),
+    prioritized street + house/door numbers in `CLPlacemark` (`subThoroughfare` +
+    `thoroughfare`) and Photon reverse parsing, and upgraded **Save / Edit
+    Favourite Location** dialogs (`FavouriteLocationSheet` on macOS,
+    `MapPane.SaveFavouriteAt` on Windows) to auto-populate and store editable
+    address fields (`SubLocation`, `City`, `State`, `Country`, `CountryCode`)
+    so applying a favourite writes any corrected door number or address alongside
+    its coordinates.
+  - Verified locally on macOS: universal `arm64` + `x86_64` build (`Assets.car`,
+    ExifTool `13.64`, strict `codesign` pass), 13 Phase 3 Swift + ExifTool
+    checks (extension classification, JPEG/PNG/WebP/TIFF header detection,
+    `MediaFilter`, `MetadataComparison`, `ResolvedAddress` door-number overwrite,
+    and M4A tag + `-ItemList:CoverArt<=` / `-b -CoverArt` round-trip), plus 14
+    Phase 2 and 39 Phase 1 regression checks (66 total Swift checks passing).
+    Windows CI and macOS CI runs are pending push/verification.
 
 ### Current state (2026-12-14)
 

@@ -276,4 +276,55 @@ public sealed class ExifService
         var output = stdout + (stderr.Length > 0 ? "\n" + stderr : "");
         return new(pair.Export!, code == 0 && !output.Contains("Warning:") && !output.Contains("Error:"), output);
     }
+
+    public async Task<byte[]?> ExtractBinaryTagAsync(string path, string tag, CancellationToken cancel = default)
+    {
+        if (string.IsNullOrWhiteSpace(path) || string.IsNullOrWhiteSpace(tag) || !File.Exists(path)) return null;
+        await slots.WaitAsync(cancel);
+        var argumentFile = Path.GetTempFileName();
+        try
+        {
+            await File.WriteAllLinesAsync(argumentFile, ["-b", "-" + tag, Path.GetFullPath(path)], Utf8NoBom, cancel);
+            using var process = new Process
+            {
+                StartInfo = new ProcessStartInfo(Executable)
+                {
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true
+                }
+            };
+            process.StartInfo.ArgumentList.Add("-charset");
+            process.StartInfo.ArgumentList.Add("filename=UTF8");
+            process.StartInfo.ArgumentList.Add("-@");
+            process.StartInfo.ArgumentList.Add(argumentFile);
+            process.Start();
+            using var registration = cancel.Register(() => { try { if (!process.HasExited) process.Kill(true); } catch (InvalidOperationException) { } });
+            var memory = new MemoryStream();
+            var copyTask = process.StandardOutput.BaseStream.CopyToAsync(memory, cancel);
+            var stderrTask = process.StandardError.ReadToEndAsync(cancel);
+            await Task.WhenAll(copyTask, stderrTask);
+            await process.WaitForExitAsync(cancel);
+            if (process.ExitCode != 0 || memory.Length == 0 || memory.Length > 35_000_000) return null;
+            return memory.ToArray();
+        }
+        finally
+        {
+            try { File.Delete(argumentFile); } catch (IOException) { }
+            slots.Release();
+        }
+    }
+
+    public async Task<(byte[] Data, string Format)?> ExtractEmbeddedPreviewAsync(string path, IEnumerable<string> tags, CancellationToken cancel = default)
+    {
+        foreach (var tag in tags)
+        {
+            cancel.ThrowIfCancellationRequested();
+            var bytes = await ExtractBinaryTagAsync(path, tag, cancel);
+            if (MediaSupport.DetectImageFormat(bytes) is { } format)
+                return (bytes!, format);
+        }
+        return null;
+    }
 }

@@ -23,7 +23,7 @@ public static partial class Metadata
         if (new[]{"daylightsavings","hometowndst","destinationdst"}.Contains(n) || n.Contains("date") || n.Contains("time") && !n.Contains("duration") && !n.Contains("scale") && n != "exposuretime") return "Dates & Times";
         if (n.Contains("lens") || new[]{"make","model","serialnumber","cameramodelname","software"}.Contains(n)) return "Camera & Lens";
         if (new[]{"exposure","aperture","shutter","focal","iso","flash","whitebalance","fnumber"}.Any(n.Contains)) return "Capture Settings";
-        if (new[]{"audio","sample","channel"}.Any(n.Contains)) return "Audio";
+        if (MediaSupport.IsAudioMetadataTag(n, g)) return "Audio";
         if (new[]{"color","colour","profile","gamma","primaries"}.Any(n.Contains)) return "Colour";
         if (new[]{"filetype","filesize","mimetype","imagesize","imagewidth","imageheight","duration","rotation","megapixels"}.Contains(n)) return "Information";
         return "Other Metadata";

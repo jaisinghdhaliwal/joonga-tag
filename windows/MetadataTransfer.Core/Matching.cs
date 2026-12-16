@@ -4,7 +4,14 @@ public static class Matching
 {
     private static readonly HashSet<string> Images = new("3fr arq arw avif bmp cr2 cr3 crw dcr dng erf fff gif gpr heic heif hif iiq insp j2k jp2 jpeg jpg jxl mef mos mrw nef nrw orf pef png psb psd raf raw rw2 rwl sr2 srf srw tif tiff webp x3f".Split(' '), StringComparer.OrdinalIgnoreCase);
     private static readonly HashSet<string> Videos = new("3g2 3gp 3gp2 3gpp avi crm dv f4v m2ts m4v mkv mov mp4 mpeg mpg mts mxf qt webm wmv".Split(' '), StringComparer.OrdinalIgnoreCase);
-    public static string? Kind(string path) => Images.Contains(Path.GetExtension(path).TrimStart('.')) ? "image" : Videos.Contains(Path.GetExtension(path).TrimStart('.')) ? "video" : null;
+    public static string? Kind(string path)
+    {
+        var ext = Path.GetExtension(path).TrimStart('.');
+        if (Images.Contains(ext)) return "image";
+        if (Videos.Contains(ext)) return "video";
+        if (MediaSupport.IsAudioExtension(ext)) return "audio";
+        return null;
+    }
     public static IReadOnlyList<string> Expand(IEnumerable<string> inputs, CancellationToken cancel = default)
     {
         var paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
