@@ -59,7 +59,7 @@ internal static class Thumbnails
     {
         var key = $"{path}:{size}:{File.GetLastWriteTimeUtc(path).Ticks}";
         if (Cache.Count > 800) Cache.Clear();
-        return Cache.GetOrAdd(key, _ =>
+        return Cache.GetOrAdd(key, cacheKey =>
         {
             var completion = new TaskCompletionSource<ImageSource?>(TaskCreationOptions.RunContinuationsAsynchronously);
             Queue.Add(() =>

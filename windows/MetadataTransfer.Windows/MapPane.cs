@@ -83,7 +83,7 @@ internal sealed class MapPane : DockPanel, IDisposable
         places.SelectionChanged += (_, _) =>
         {
             if (!ready || places.SelectedItem is not PlaceSearch.Result place) return;
-            if(canWrite&&selection.Count>0)stage(place.Latitude,place.Longitude);
+            if(canWrite&&selection.Count>0)stage(place.Latitude,place.Longitude,null);
             FocusPoint(place.Latitude, place.Longitude);
             places.Visibility=Visibility.Collapsed;
         };

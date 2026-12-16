@@ -237,7 +237,7 @@ public sealed partial class MainWindow
         mediaGrid.PreviewMouseRightButtonDown += (_, e) =>
         {
             if (e.OriginalSource is DependencyObject source && ItemsControl.ContainerFromElement(mediaGrid, source) is ListBoxItem { IsSelected: false } row)
-                mediaGrid.SelectedItem = row.Item;
+                mediaGrid.SelectedItem = row.DataContext;
         };
 
         // Empty filter state
